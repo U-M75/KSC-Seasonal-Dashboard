@@ -8,6 +8,7 @@ import {
   SeasonalTabId,
 } from '@/lib/permissions';
 import { DashboardPayload, SeasonName, SeasonPastSnapshot, StoreScope } from '@/lib/types';
+import { formatLasVegasPT } from '@/lib/timezone';
 import Sidebar from './Sidebar';
 import LoginScreen from './LoginScreen';
 import PastView from './PastView';
@@ -66,31 +67,6 @@ const TAB_TITLES: Record<SeasonalTabId, { title: string; subtitle: string }> = {
   },
 };
 
-// Auto-sync throttle: each store+season is pulled at most once per 30 min per browser tab session,
-// so every login/refresh keeps data current without hammering Shopify/Omnisend.
-const AUTO_SYNC_TTL_MS = 30 * 60 * 1000;
-
-function autoSyncKey(scope: StoreScope, slug: string): string {
-  return `ksc-autosync:${scope}:${slug}`;
-}
-
-function wasRecentlyAutoSynced(scope: StoreScope, slug: string): boolean {
-  try {
-    const raw = window.sessionStorage.getItem(autoSyncKey(scope, slug));
-    return Boolean(raw) && Date.now() - Number(raw) < AUTO_SYNC_TTL_MS;
-  } catch {
-    return false;
-  }
-}
-
-function markAutoSynced(scope: StoreScope, slug: string): void {
-  try {
-    window.sessionStorage.setItem(autoSyncKey(scope, slug), String(Date.now()));
-  } catch {
-    // Storage blocked: the in-memory in-flight guard still prevents duplicate runs
-  }
-}
-
 function getAllowedScopesForUser(user: AuthenticatedSeasonalUser | null): StoreScope[] {
   if (!user) return ['KSC'];
   if (user.store_scope === 'ALL' || user.role === 'admin') {
@@ -137,7 +113,8 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
 
   const activeScopeRef = useRef<StoreScope>(storeScope);
   activeScopeRef.current = storeScope;
-  const inFlightAutoSyncRef = useRef<Set<string>>(new Set());
+  const pushingScopesRef = useRef<Set<StoreScope>>(new Set());
+  const [pushNote, setPushNote] = useState<string | null>(null);
   const syncedSnapshotsByScopeRef = useRef<Map<StoreScope, SeasonPastSnapshot[]>>(new Map());
 
   const mergeSyncedSnapshots = useCallback(
@@ -159,120 +136,15 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
     []
   );
 
-  // Auto-sync EVERY allowed store for EVERY 2026 season (Shopify + Omnisend), the same way KSC works.
-  const syncEmptyBrandsInParallel = useCallback(
-    async (
-      brandsMap: Record<string, DashboardPayload>,
-      scopes: StoreScope[],
-      userObj: AuthenticatedSeasonalUser | null
-    ) => {
-      if (!canPerform(userObj, 'sync_integrations')) return;
-
-      const jobsByScope = new Map<StoreScope, string[]>();
-      for (const scope of scopes) {
-        const seasonSlugs = Array.from(
-          new Set(
-            (brandsMap[scope]?.seasons || [])
-              .filter((season) => season.year === 2026)
-              .map((season) => season.slug)
-          )
-        );
-        if (seasonSlugs.length === 0) seasonSlugs.push('pink-friday');
-
-        const pending = seasonSlugs.filter((slug) => {
-          const key = `${scope}:${slug}`;
-          if (inFlightAutoSyncRef.current.has(key)) return false;
-          if (wasRecentlyAutoSynced(scope, slug)) return false;
-          inFlightAutoSyncRef.current.add(key);
-          return true;
-        });
-        if (pending.length > 0) jobsByScope.set(scope, pending);
-      }
-
-      const busyScopes = Array.from(jobsByScope.keys());
-      if (busyScopes.length === 0) return;
-
-      setAutoSyncingScopes((prev) => {
-        const next = new Set(prev);
-        busyScopes.forEach((sc) => next.add(sc));
-        return next;
-      });
-
-      await Promise.all(
-        busyScopes.map(async (targetScope) => {
-          const slugs = jobsByScope.get(targetScope) || [];
-          try {
-            // Seasons run one after another per store to stay within API rate limits;
-            // stores run in parallel.
-            for (const slug of slugs) {
-              try {
-                const [shopResult, omniResult] = await Promise.allSettled([
-                  fetch(`/api/shopify/sync?brand=${encodeURIComponent(targetScope)}&_t=${Date.now()}`, {
-                    method: 'POST',
-                    cache: 'no-store',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ seasonSlug: slug, storeScope: targetScope, brand: targetScope }),
-                  }),
-                  fetch(`/api/omnisend/sync?brand=${encodeURIComponent(targetScope)}&_t=${Date.now()}`, {
-                    method: 'POST',
-                    cache: 'no-store',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ seasonSlug: slug, storeScope: targetScope, brand: targetScope }),
-                  }),
-                ]);
-
-                let anySucceeded = false;
-                if (shopResult.status === 'fulfilled' && shopResult.value.ok) {
-                  anySucceeded = true;
-                  const shopJson = await shopResult.value.json().catch(() => null);
-                  if (shopJson?.snapshot) {
-                    const existing = syncedSnapshotsByScopeRef.current.get(targetScope) || [];
-                    syncedSnapshotsByScopeRef.current.set(targetScope, [...existing, shopJson.snapshot]);
-                  }
-                }
-                if (omniResult.status === 'fulfilled' && omniResult.value.ok) {
-                  anySucceeded = true;
-                }
-                if (anySucceeded) markAutoSynced(targetScope, slug);
-              } finally {
-                inFlightAutoSyncRef.current.delete(`${targetScope}:${slug}`);
-              }
-            }
-
-            const freshRes = await fetch(
-              `/api/dashboard?brand=${encodeURIComponent(targetScope)}&storeScope=${encodeURIComponent(targetScope)}&_t=${Date.now()}`,
-              { cache: 'no-store' }
-            );
-            if (freshRes.ok) {
-              const freshJson: DashboardPayload = await freshRes.json();
-              setBrandDataMap((prev) => ({
-                ...prev,
-                [targetScope]: mergeSyncedSnapshots(freshJson, targetScope),
-              }));
-            } else if (syncedSnapshotsByScopeRef.current.has(targetScope)) {
-              setBrandDataMap((prev) => {
-                const existing = prev[targetScope];
-                if (!existing) return prev;
-                return { ...prev, [targetScope]: mergeSyncedSnapshots(existing, targetScope) };
-              });
-            }
-          } catch {
-            // Non-blocking: manual Sync buttons remain available
-          } finally {
-            slugs.forEach((slug) => inFlightAutoSyncRef.current.delete(`${targetScope}:${slug}`));
-            setAutoSyncingScopes((prev) => {
-              const next = new Set(prev);
-              next.delete(targetScope);
-              return next;
-            });
-          }
-        })
-      );
-    },
-    [mergeSyncedSnapshots]
-  );
-
   // Refresh a single active store in place (e.g., after manual Sync / asset edit / checklist toggle)
+  const lastPushedAt = useMemo(() => {
+    let latest: string | null = null;
+    for (const snap of brandDataMap[storeScope]?.snapshots || []) {
+      if (snap.updated_at && (!latest || snap.updated_at > latest)) latest = snap.updated_at;
+    }
+    return latest;
+  }, [brandDataMap, storeScope]);
+
   const refreshActiveStore = useCallback(
     async (opts?: { snapshot?: SeasonPastSnapshot; scope?: StoreScope }) => {
       const targetScope = opts?.scope || activeScopeRef.current;
@@ -303,11 +175,80 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
     [mergeSyncedSnapshots]
   );
 
+  // Manual "Refresh" only: pushes fresh Shopify + Omnisend data for ONE store (all its 2026 seasons),
+  // then reloads that store. Nothing calls these APIs on page load, login or store switch.
+  const pushStoreData = useCallback(
+    async (scope: StoreScope) => {
+      if (pushingScopesRef.current.has(scope)) return;
+      pushingScopesRef.current.add(scope);
+      setPushNote(null);
+      setAutoSyncingScopes((prev) => new Set(prev).add(scope));
+
+      const seasonSlugs = Array.from(
+        new Set(
+          (brandDataMap[scope]?.seasons || [])
+            .filter((season) => season.year === 2026)
+            .map((season) => season.slug)
+        )
+      );
+      if (seasonSlugs.length === 0) seasonSlugs.push('pink-friday');
+
+      let failures = 0;
+      try {
+        if (canPerform(auth.user, 'sync_integrations')) {
+          for (const slug of seasonSlugs) {
+            const body = JSON.stringify({ seasonSlug: slug, storeScope: scope, brand: scope });
+            const [shopResult, omniResult] = await Promise.allSettled([
+              fetch(`/api/shopify/sync?brand=${encodeURIComponent(scope)}&_t=${Date.now()}`, {
+                method: 'POST',
+                cache: 'no-store',
+                headers: { 'Content-Type': 'application/json' },
+                body,
+              }),
+              fetch(`/api/omnisend/sync?brand=${encodeURIComponent(scope)}&_t=${Date.now()}`, {
+                method: 'POST',
+                cache: 'no-store',
+                headers: { 'Content-Type': 'application/json' },
+                body,
+              }),
+            ]);
+
+            if (shopResult.status === 'fulfilled' && shopResult.value.ok) {
+              const shopJson = await shopResult.value.json().catch(() => null);
+              if (shopJson?.snapshot) {
+                const existing = syncedSnapshotsByScopeRef.current.get(scope) || [];
+                syncedSnapshotsByScopeRef.current.set(scope, [...existing, shopJson.snapshot]);
+              }
+            } else {
+              failures += 1;
+            }
+            if (!(omniResult.status === 'fulfilled' && omniResult.value.ok)) failures += 1;
+          }
+        }
+
+        await refreshActiveStore({ scope });
+        setPushNote(
+          failures > 0
+            ? `${failures} sync call(s) failed. Showing last saved data.`
+            : `${scope} data refreshed.`
+        );
+      } catch {
+        setPushNote('Refresh failed. Showing last saved data.');
+      } finally {
+        pushingScopesRef.current.delete(scope);
+        setAutoSyncingScopes((prev) => {
+          const next = new Set(prev);
+          next.delete(scope);
+          return next;
+        });
+      }
+    },
+    [auth.user, brandDataMap, refreshActiveStore]
+  );
+
   // Preload or refresh ALL allowed stores together in a single parallel request
   const refreshAllStores = useCallback(
-    async (userOverride?: AuthenticatedSeasonalUser | null) => {
-      const targetUser = userOverride !== undefined ? userOverride : auth.user;
-      const scopes = getAllowedScopesForUser(targetUser);
+    async () => {
       setFetchError(null);
       setRefreshingAll(true);
 
@@ -336,24 +277,20 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
         }
 
         setBrandDataMap(mergedMap);
-        void syncEmptyBrandsInParallel(mergedMap, scopes, targetUser);
       } catch (err) {
         setFetchError(err instanceof Error ? err.message : 'Unable to load store workspaces.');
       } finally {
         setRefreshingAll(false);
       }
     },
-    [auth.user, mergeSyncedSnapshots, syncEmptyBrandsInParallel]
+    [auth.user, mergeSyncedSnapshots]
   );
 
-  // On initial authenticated mount, background-sync any empty preloaded stores (Jellyland / TKC)
+  // On initial authenticated mount, load the saved data once (no external API calls)
   useEffect(() => {
     if (!auth.authenticated || !auth.user) return;
-    const scopes = getAllowedScopesForUser(auth.user);
     if (Object.keys(brandDataMap).length === 0) {
-      void refreshAllStores(auth.user);
-    } else {
-      void syncEmptyBrandsInParallel(brandDataMap, scopes, auth.user);
+      void refreshAllStores();
     }
     // Run once on initial authenticated mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -367,7 +304,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
     const nextScope: StoreScope =
       user.store_scope === 'Jellyland' || user.store_scope === 'TKC' ? user.store_scope : 'KSC';
     setStoreScope(nextScope);
-    await refreshAllStores(user);
+    await refreshAllStores();
   }
 
   async function handleLogout() {
@@ -481,7 +418,6 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
                     // Show the cached workspace instantly, then re-fetch this store in the
                     // background so the dashboard never stays stale after switching.
                     setStoreScope(sc);
-                    void refreshActiveStore({ scope: sc });
                   }}
                   className="rounded-[8px] px-2.5 py-1 transition"
                   style={{
@@ -569,16 +505,26 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => void refreshAllStores()}
-              disabled={refreshingAll}
-              className="inline-flex items-center gap-1.5 rounded-[10px] border bg-white px-3.5 py-2 text-xs font-bold shadow-sm transition hover:bg-[#FDEEF4] disabled:opacity-60"
-              style={{ borderColor: '#F3E8EC', color: '#4A3525' }}
-            >
-              <span>{refreshingAll ? '⏳' : '↻'}</span>
-              <span>{refreshingAll ? 'Refreshing...' : 'Refresh All Stores'}</span>
-            </button>
+            <div className="flex flex-col items-end gap-1">
+              <button
+                type="button"
+                onClick={() => void pushStoreData(storeScope)}
+                disabled={autoSyncingScopes.has(storeScope)}
+                className="inline-flex items-center gap-1.5 rounded-[10px] border bg-white px-3.5 py-2 text-xs font-bold shadow-sm transition hover:bg-[#FDEEF4] disabled:opacity-60"
+                style={{ borderColor: '#F3E8EC', color: '#4A3525' }}
+              >
+                <span>{autoSyncingScopes.has(storeScope) ? '⏳' : '↻'}</span>
+                <span>{autoSyncingScopes.has(storeScope) ? 'Refreshing...' : `Refresh ${storeScope}`}</span>
+              </button>
+              <p className="m-0 text-[11px] font-semibold" style={{ color: '#7E6B60' }}>
+                Last pushed: {lastPushedAt ? formatLasVegasPT(lastPushedAt) : 'No data yet'}
+              </p>
+              {pushNote && (
+                <p className="m-0 text-[11px] font-semibold" style={{ color: '#7E6B60' }}>
+                  {pushNote}
+                </p>
+              )}
+            </div>
           </div>
         </header>
 
@@ -702,6 +648,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
             <button
               type="button"
               onClick={() => void refreshAllStores()}
+              disabled={refreshingAll}
               className="ksc-btn-pink inline-flex items-center gap-1.5 text-xs"
             >
               ↻ Retry All Stores

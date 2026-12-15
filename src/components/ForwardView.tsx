@@ -62,6 +62,17 @@ const GUARDRAIL_LABELS: Record<string, string> = {
   collection_sort_order: 'Collection Sort & Shortcuts',
 };
 
+// Describes how far Shopify's end time is from the season record, e.g. "12h early" or "3h late".
+function mismatchLabel(intended?: string | null, actual?: string | null): string {
+  const a = intended ? new Date(intended).getTime() : NaN;
+  const b = actual ? new Date(actual).getTime() : NaN;
+  if (Number.isNaN(a) || Number.isNaN(b)) return 'end time differs';
+  const diffHours = Math.round((b - a) / 3600000);
+  if (diffHours === 0) return 'end time matches';
+  const abs = Math.abs(diffHours);
+  return diffHours < 0 ? `${abs}h early` : `${abs}h late`;
+}
+
 export default function ForwardView({
   season,
   assets,
@@ -753,13 +764,21 @@ export default function ForwardView({
                         background: hasEndMismatch || !exclusionsOk ? '#feecee' : 'var(--card)',
                       }}
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono text-xs font-black" style={{ color: '#9f3354' }}>
+                      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                        <span
+                          className="min-w-0 break-all font-mono text-xs font-black"
+                          style={{ color: '#9f3354' }}
+                        >
                           {d.code}
                         </span>
-                        <span className="font-extrabold" style={{ color: 'var(--brown)' }}>
-                          {d.value_label}
-                        </span>
+                        {d.value_label && d.value_label !== d.code && (
+                          <span
+                            className="min-w-0 break-words text-right font-extrabold"
+                            style={{ color: 'var(--brown)' }}
+                          >
+                            {d.value_label}
+                          </span>
+                        )}
                       </div>
 
                       <div
@@ -775,7 +794,8 @@ export default function ForwardView({
                           </p>
                         )}
                         <p>
-                          <strong>Usage:</strong> {d.usage_count.toLocaleString()} orders •{' '}
+                          <strong>Usage:</strong> {d.usage_count.toLocaleString()}{' '}
+                          {d.usage_count === 1 ? 'order' : 'orders'} •{' '}
                           <strong>Sales:</strong> {formatCurrency(d.sales_generated)}
                         </p>
                       </div>
@@ -791,7 +811,7 @@ export default function ForwardView({
                             : '✗ Missing Gift Cards Excl.',
                           d.uses_store_free_shipping
                             ? '✓ Store $59+ Shipping'
-                            : '✗ Duplicate Ship Rule',
+                            : '✗ Store $59+ Shipping Off',
                         ].map((badge) => (
                           <span
                             key={badge}
@@ -807,7 +827,8 @@ export default function ForwardView({
                         <div className="mt-2 flex items-start gap-1.5 rounded-lg bg-[#b05260] px-2.5 py-1.5 text-[11px] font-bold text-white">
                           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                           <span>
-                            AM/PM Mismatch Alert! Shopify ended 12h early vs Season Record.
+                            AM/PM Mismatch Alert! Shopify ends{' '}
+                            {mismatchLabel(d.ends_at_pt, d.shopify_ends_at_pt)} vs Season Record.
                           </span>
                         </div>
                       )}

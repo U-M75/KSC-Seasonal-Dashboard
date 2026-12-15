@@ -39,6 +39,7 @@ export interface SeasonPastSnapshot {
   is_best_year: boolean;
   top_discount_code: string;
   post_season_retrospective: string;
+  updated_at?: string;
 }
 
 export type CampaignChannel = 'email' | 'sms' | 'social';
