@@ -66,6 +66,31 @@ const TAB_TITLES: Record<SeasonalTabId, { title: string; subtitle: string }> = {
   },
 };
 
+// Auto-sync throttle: each store+season is pulled at most once per 30 min per browser tab session,
+// so every login/refresh keeps data current without hammering Shopify/Omnisend.
+const AUTO_SYNC_TTL_MS = 30 * 60 * 1000;
+
+function autoSyncKey(scope: StoreScope, slug: string): string {
+  return `ksc-autosync:${scope}:${slug}`;
+}
+
+function wasRecentlyAutoSynced(scope: StoreScope, slug: string): boolean {
+  try {
+    const raw = window.sessionStorage.getItem(autoSyncKey(scope, slug));
+    return Boolean(raw) && Date.now() - Number(raw) < AUTO_SYNC_TTL_MS;
+  } catch {
+    return false;
+  }
+}
+
+function markAutoSynced(scope: StoreScope, slug: string): void {
+  try {
+    window.sessionStorage.setItem(autoSyncKey(scope, slug), String(Date.now()));
+  } catch {
+    // Storage blocked: the in-memory in-flight guard still prevents duplicate runs
+  }
+}
+
 function getAllowedScopesForUser(user: AuthenticatedSeasonalUser | null): StoreScope[] {
   if (!user) return ['KSC'];
   if (user.store_scope === 'ALL' || user.role === 'admin') {
@@ -112,8 +137,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
 
   const activeScopeRef = useRef<StoreScope>(storeScope);
   activeScopeRef.current = storeScope;
-  const autoSyncedScopesRef = useRef<Set<StoreScope>>(new Set());
-  const inFlightAutoSyncRef = useRef<Set<StoreScope>>(new Set());
+  const inFlightAutoSyncRef = useRef<Set<string>>(new Set());
   const syncedSnapshotsByScopeRef = useRef<Map<StoreScope, SeasonPastSnapshot[]>>(new Map());
 
   const mergeSyncedSnapshots = useCallback(
@@ -135,6 +159,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
     []
   );
 
+  // Auto-sync EVERY allowed store for EVERY 2026 season (Shopify + Omnisend), the same way KSC works.
   const syncEmptyBrandsInParallel = useCallback(
     async (
       brandsMap: Record<string, DashboardPayload>,
@@ -143,72 +168,75 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
     ) => {
       if (!canPerform(userObj, 'sync_integrations')) return;
 
-      const scopesToSync = scopes.filter((scope) => {
-        if (autoSyncedScopesRef.current.has(scope) || inFlightAutoSyncRef.current.has(scope)) {
-          return false;
-        }
-        const payload = brandsMap[scope];
-        if (!payload) return true;
-        const empty = payload.snapshots.length === 0 || payload.campaigns.length === 0;
-        if (!empty) {
-          autoSyncedScopesRef.current.add(scope);
-          return false;
-        }
-        return true;
-      });
+      const jobsByScope = new Map<StoreScope, string[]>();
+      for (const scope of scopes) {
+        const seasonSlugs = Array.from(
+          new Set(
+            (brandsMap[scope]?.seasons || [])
+              .filter((season) => season.year === 2026)
+              .map((season) => season.slug)
+          )
+        );
+        if (seasonSlugs.length === 0) seasonSlugs.push('pink-friday');
 
-      if (scopesToSync.length === 0) return;
+        const pending = seasonSlugs.filter((slug) => {
+          const key = `${scope}:${slug}`;
+          if (inFlightAutoSyncRef.current.has(key)) return false;
+          if (wasRecentlyAutoSynced(scope, slug)) return false;
+          inFlightAutoSyncRef.current.add(key);
+          return true;
+        });
+        if (pending.length > 0) jobsByScope.set(scope, pending);
+      }
 
-      scopesToSync.forEach((sc) => inFlightAutoSyncRef.current.add(sc));
+      const busyScopes = Array.from(jobsByScope.keys());
+      if (busyScopes.length === 0) return;
+
       setAutoSyncingScopes((prev) => {
         const next = new Set(prev);
-        scopesToSync.forEach((sc) => next.add(sc));
+        busyScopes.forEach((sc) => next.add(sc));
         return next;
       });
 
       await Promise.all(
-        scopesToSync.map(async (targetScope) => {
-          const slug = brandsMap[targetScope]?.seasons[0]?.slug || 'pink-friday';
+        busyScopes.map(async (targetScope) => {
+          const slugs = jobsByScope.get(targetScope) || [];
           try {
-            const [shopResult, omniResult] = await Promise.allSettled([
-              fetch(`/api/shopify/sync?brand=${encodeURIComponent(targetScope)}&_t=${Date.now()}`, {
-                method: 'POST',
-                cache: 'no-store',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  seasonSlug: slug,
-                  storeScope: targetScope,
-                  brand: targetScope,
-                }),
-              }),
-              fetch(
-                `/api/omnisend/sync?brand=${encodeURIComponent(targetScope)}&_t=${Date.now()}`,
-                {
-                  method: 'POST',
-                  cache: 'no-store',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    seasonSlug: slug,
-                    storeScope: targetScope,
-                    brand: targetScope,
+            // Seasons run one after another per store to stay within API rate limits;
+            // stores run in parallel.
+            for (const slug of slugs) {
+              try {
+                const [shopResult, omniResult] = await Promise.allSettled([
+                  fetch(`/api/shopify/sync?brand=${encodeURIComponent(targetScope)}&_t=${Date.now()}`, {
+                    method: 'POST',
+                    cache: 'no-store',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ seasonSlug: slug, storeScope: targetScope, brand: targetScope }),
                   }),
-                }
-              ),
-            ]);
+                  fetch(`/api/omnisend/sync?brand=${encodeURIComponent(targetScope)}&_t=${Date.now()}`, {
+                    method: 'POST',
+                    cache: 'no-store',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ seasonSlug: slug, storeScope: targetScope, brand: targetScope }),
+                  }),
+                ]);
 
-            let anySucceeded = false;
-            if (shopResult.status === 'fulfilled' && shopResult.value.ok) {
-              anySucceeded = true;
-              const shopJson = await shopResult.value.json().catch(() => null);
-              if (shopJson?.snapshot) {
-                syncedSnapshotsByScopeRef.current.set(targetScope, [shopJson.snapshot]);
+                let anySucceeded = false;
+                if (shopResult.status === 'fulfilled' && shopResult.value.ok) {
+                  anySucceeded = true;
+                  const shopJson = await shopResult.value.json().catch(() => null);
+                  if (shopJson?.snapshot) {
+                    const existing = syncedSnapshotsByScopeRef.current.get(targetScope) || [];
+                    syncedSnapshotsByScopeRef.current.set(targetScope, [...existing, shopJson.snapshot]);
+                  }
+                }
+                if (omniResult.status === 'fulfilled' && omniResult.value.ok) {
+                  anySucceeded = true;
+                }
+                if (anySucceeded) markAutoSynced(targetScope, slug);
+              } finally {
+                inFlightAutoSyncRef.current.delete(`${targetScope}:${slug}`);
               }
-            }
-            if (omniResult.status === 'fulfilled' && omniResult.value.ok) {
-              anySucceeded = true;
-            }
-            if (anySucceeded) {
-              autoSyncedScopesRef.current.add(targetScope);
             }
 
             const freshRes = await fetch(
@@ -225,16 +253,13 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
               setBrandDataMap((prev) => {
                 const existing = prev[targetScope];
                 if (!existing) return prev;
-                return {
-                  ...prev,
-                  [targetScope]: mergeSyncedSnapshots(existing, targetScope),
-                };
+                return { ...prev, [targetScope]: mergeSyncedSnapshots(existing, targetScope) };
               });
             }
           } catch {
             // Non-blocking: manual Sync buttons remain available
           } finally {
-            inFlightAutoSyncRef.current.delete(targetScope);
+            slugs.forEach((slug) => inFlightAutoSyncRef.current.delete(`${targetScope}:${slug}`));
             setAutoSyncingScopes((prev) => {
               const next = new Set(prev);
               next.delete(targetScope);

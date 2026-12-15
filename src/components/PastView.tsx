@@ -251,7 +251,7 @@ export default function PastView({
             <div className="ksc-skeleton mt-2 h-7 w-28" />
           ) : (
             <p className="mt-1 text-2xl font-black tabular-nums" style={{ color: 'var(--brown)' }}>
-              {latestYear ? formatCurrency(latestYear.total_sales) : '$0'}
+              {latestYear ? formatCurrency(latestYear.total_sales) : '—'}
             </p>
           )}
           {latestYear && (
@@ -283,7 +283,7 @@ export default function PastView({
             </span>
           </div>
           <p className="mt-1 text-2xl font-black tabular-nums" style={{ color: '#4A3525' }}>
-            {bestYear ? formatCurrency(bestYear.total_sales) : '$0'}
+            {bestYear ? formatCurrency(bestYear.total_sales) : '—'}
           </p>
           <p className="mt-1.5 text-xs font-semibold" style={{ color: '#6B625D' }}>
             Top Code: <span className="font-extrabold" style={{ color: '#4A3525' }}>{bestYear?.top_discount_code || 'N/A'}</span>
@@ -299,11 +299,12 @@ export default function PastView({
               (latestYear?.best_year_diff_amt ?? 0) >= 0 ? 'text-[#227547]' : 'text-[#b05260]'
             }`}
           >
-            {latestYear ? formatSignedCurrency(latestYear.best_year_diff_amt) : '$0'}
+            {latestYear ? formatSignedCurrency(latestYear.best_year_diff_amt) : '—'}
           </p>
           <p className="mt-1.5 text-xs font-semibold" style={{ color: 'var(--brown-soft)' }}>
-            {latestYear ? formatSignedPct(latestYear.best_year_diff_pct) : '0.00%'} compared to{' '}
-            {bestYear?.year ?? 'Best Year'}
+            {latestYear
+              ? `${formatSignedPct(latestYear.best_year_diff_pct)} compared to ${bestYear?.year ?? 'Best Year'}`
+              : `No synced data for ${storeScope} yet. Run Shopify sync.`}
           </p>
         </div>
 
