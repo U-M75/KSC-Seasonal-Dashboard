@@ -25,13 +25,7 @@ import {
   SeasonDiscountCode,
   SeasonGuardrailCheck,
 } from '@/lib/types';
-import {
-  formatCurrency,
-  formatLasVegasDateKey,
-  formatLasVegasDateOnly,
-  formatLasVegasPT,
-  lasVegasLocalToUtcIso,
-} from '@/lib/timezone';
+import { formatCurrency, formatLasVegasDateKey, formatLasVegasDateOnly, formatLasVegasPT, lasVegasLocalToUtcIso, describeEndMismatch } from '@/lib/timezone';
 
 interface ForwardViewProps {
   season: Season;
@@ -61,17 +55,6 @@ const GUARDRAIL_LABELS: Record<string, string> = {
   sku_active_not_draft: 'Seasonal SKUs Active (Zero Draft)',
   collection_sort_order: 'Collection Sort & Shortcuts',
 };
-
-// Describes how far Shopify's end time is from the season record, e.g. "12h early" or "3h late".
-function mismatchLabel(intended?: string | null, actual?: string | null): string {
-  const a = intended ? new Date(intended).getTime() : NaN;
-  const b = actual ? new Date(actual).getTime() : NaN;
-  if (Number.isNaN(a) || Number.isNaN(b)) return 'end time differs';
-  const diffHours = Math.round((b - a) / 3600000);
-  if (diffHours === 0) return 'end time matches';
-  const abs = Math.abs(diffHours);
-  return diffHours < 0 ? `${abs}h early` : `${abs}h late`;
-}
 
 export default function ForwardView({
   season,
@@ -826,10 +809,7 @@ export default function ForwardView({
                       {hasEndMismatch && (
                         <div className="mt-2 flex items-start gap-1.5 rounded-lg bg-[#b05260] px-2.5 py-1.5 text-[11px] font-bold text-white">
                           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                          <span>
-                            AM/PM Mismatch Alert! Shopify ends{' '}
-                            {mismatchLabel(d.ends_at_pt, d.shopify_ends_at_pt)} vs Season Record.
-                          </span>
+                          <span>{describeEndMismatch(d.ends_at_pt, d.shopify_ends_at_pt).message}</span>
                         </div>
                       )}
                     </div>

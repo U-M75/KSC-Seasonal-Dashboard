@@ -117,3 +117,37 @@ export function formatSignedPct(pct: number): string {
   if (pct < 0) return `-${fixed}%`;
   return '0.00%';
 }
+
+
+export interface EndMismatch {
+  kind: 'none' | 'ampm' | 'date';
+  message: string;
+}
+
+// Compares a season record's end time with Shopify's end time.
+// Small gaps (up to 13h) are AM/PM-style mistakes; bigger gaps are wrong end dates.
+export function describeEndMismatch(
+  intended?: string | null,
+  actual?: string | null
+): EndMismatch {
+  if (!intended || !actual) return { kind: 'none', message: '' };
+  const a = new Date(intended).getTime();
+  const b = new Date(actual).getTime();
+  if (Number.isNaN(a) || Number.isNaN(b)) return { kind: 'none', message: '' };
+  const diffHours = Math.round((b - a) / 3600000);
+  if (diffHours === 0) return { kind: 'none', message: '' };
+
+  const direction = diffHours < 0 ? 'early' : 'late';
+  const absHours = Math.abs(diffHours);
+  if (absHours <= 13) {
+    return {
+      kind: 'ampm',
+      message: `AM/PM Mismatch Alert! Shopify ends ${absHours}h ${direction} vs Season Record.`,
+    };
+  }
+  const days = Math.round(absHours / 24);
+  return {
+    kind: 'date',
+    message: `End date mismatch! Shopify ends ${days} day${days === 1 ? '' : 's'} ${direction} vs Season Record.`,
+  };
+}

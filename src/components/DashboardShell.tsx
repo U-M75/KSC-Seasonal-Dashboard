@@ -8,7 +8,7 @@ import {
   SeasonalTabId,
 } from '@/lib/permissions';
 import { DashboardPayload, SeasonName, SeasonPastSnapshot, StoreScope } from '@/lib/types';
-import { formatLasVegasPT } from '@/lib/timezone';
+import { describeEndMismatch, formatLasVegasPT } from '@/lib/timezone';
 import Sidebar from './Sidebar';
 import LoginScreen from './LoginScreen';
 import PastView from './PastView';
@@ -353,14 +353,53 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
   }
 
   const alertsList = useMemo(() => {
-    const guards = (data?.guardrails || []).filter((g) => g.status !== 'pass');
-    return guards.slice(0, 6).map((g) => ({
+    const guards = (data?.guardrails || []).filter((g) => g.status !== 'pass').slice(0, 6).map((g) => ({
       id: g.id,
       title: g.check_type.replace(/_/g, ' '),
       detail: g.details || g.status,
       time: g.verified_at || '',
     }));
-  }, [data?.guardrails]);
+
+    const discountAlerts = (data?.discountCodes || []).flatMap((dc) => {
+      const items: { id: string; title: string; detail: string; time: string }[] = [];
+      const end = describeEndMismatch(dc.ends_at_pt, dc.shopify_ends_at_pt);
+      if (end.kind !== 'none') {
+        items.push({ id: `disc-end-${dc.id}`, title: `Discount ${dc.code}`, detail: end.message, time: '' });
+      }
+      const missing: string[] = [];
+      if (!dc.excludes_lucky_bags) missing.push('Lucky Bags');
+      if (!dc.excludes_subscription_box) missing.push('Sub Box');
+      if (!dc.excludes_gift_cards) missing.push('Gift Cards');
+      if (!dc.uses_store_free_shipping) missing.push('$59+ store shipping rule');
+      if (missing.length > 0) {
+        items.push({
+          id: `disc-excl-${dc.id}`,
+          title: `Discount ${dc.code}`,
+          detail: `Not excluded from: ${missing.join(', ')}`,
+          time: '',
+        });
+      }
+      return items;
+    });
+
+    const nowMs = Date.now();
+    const campaignAlerts = (data?.campaigns || [])
+      .filter(
+        (c) =>
+          c.audience_size > 0 &&
+          c.revenue_generated === 0 &&
+          new Date(c.sent_at_pt).getTime() <= nowMs
+      )
+      .slice(0, 4)
+      .map((c) => ({
+        id: `camp-${c.id}`,
+        title: `Campaign: ${c.title}`,
+        detail: 'Sent, but 0 revenue recorded. Check the Shopify/Omnisend sync.',
+        time: c.sent_at_pt,
+      }));
+
+    return [...guards, ...discountAlerts, ...campaignAlerts].slice(0, 12);
+  }, [data?.guardrails, data?.discountCodes, data?.campaigns]);
 
   if (!auth.authenticated || !auth.user) {
     return <LoginScreen onLoginSuccess={handleLoginSuccess} />;
