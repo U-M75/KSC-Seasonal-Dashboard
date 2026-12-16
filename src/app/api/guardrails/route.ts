@@ -1,30 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { loadDashboardData, updateGuardrailCheck } from '@/lib/store';
-import { describeEndMismatch } from '@/lib/timezone';
 import { requireApiAuth } from '@/lib/routeAuth';
 
 export const dynamic = 'force-dynamic';
-
-// Short, readable summary for the end-time guardrail (full per-code detail lives in Discount Code Validator).
-function buildEndTimeSummary(
-  mismatched: { code: string; ends_at_pt: string; shopify_ends_at_pt: string | null }[],
-  totalCodes: number
-): string {
-  if (mismatched.length === 0) {
-    return `All ${totalCodes} discount code end timestamps match Las Vegas PT season records.`;
-  }
-  const kinds = mismatched.map((m) => describeEndMismatch(m.ends_at_pt, m.shopify_ends_at_pt).kind);
-  const ampm = kinds.filter((k) => k === 'ampm').length;
-  const wrongDate = kinds.filter((k) => k === 'date').length;
-  const shown = mismatched.slice(0, 6).map((m) => m.code);
-  const more = mismatched.length - shown.length;
-  return (
-    `${mismatched.length} of ${totalCodes} codes end at a different time than the season record: ` +
-    `${ampm} AM/PM mismatch (up to 13h), ${wrongDate} wrong end date. ` +
-    `Codes: ${shown.join(', ')}${more > 0 ? ` +${more} more` : ''}. ` +
-    `See Discount Code Validator for each end time.`
-  );
-}
 
 export async function GET(request: NextRequest) {
   const auth = await requireApiAuth(request, { tab: 'forward' });
@@ -60,19 +38,6 @@ export async function POST(request: NextRequest) {
     const seasonAssets = data.assets.filter((a) => a.season_id === targetSeason.id);
     const seasonGuardrails = data.guardrails.filter((g) => g.season_id === targetSeason.id);
     const nowIso = new Date().toISOString();
-
-    // 1. Validate discount end times against season / code intended end times
-    const mismatched = seasonCodes.filter(
-      (c) => c.shopify_ends_at_pt && c.shopify_ends_at_pt !== c.ends_at_pt
-    );
-    const endTimeCheck = seasonGuardrails.find((g) => g.check_type === 'discount_end_time');
-    if (endTimeCheck) {
-      await updateGuardrailCheck(endTimeCheck.id, {
-        status: mismatched.length > 0 ? 'fail' : 'pass',
-        details: buildEndTimeSummary(mismatched, seasonCodes.length),
-        verified_at: nowIso,
-      });
-    }
 
     // 2. Validate exclusions
     const missingExclusions = seasonCodes.filter(

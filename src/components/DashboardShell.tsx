@@ -8,7 +8,7 @@ import {
   SeasonalTabId,
 } from '@/lib/permissions';
 import { DashboardPayload, SeasonName, SeasonPastSnapshot, StoreScope } from '@/lib/types';
-import { describeEndMismatch, formatLasVegasPT } from '@/lib/timezone';
+import { formatLasVegasPT } from '@/lib/timezone';
 import Sidebar from './Sidebar';
 import LoginScreen from './LoginScreen';
 import PastView from './PastView';
@@ -353,7 +353,10 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
   }
 
   const alertsList = useMemo(() => {
-    const guards = (data?.guardrails || []).filter((g) => g.status !== 'pass').slice(0, 6).map((g) => ({
+    const guards = (data?.guardrails || [])
+      .filter((g) => g.status !== 'pass' && g.check_type !== 'discount_end_time')
+      .slice(0, 6)
+      .map((g) => ({
       id: g.id,
       title: g.check_type.replace(/_/g, ' '),
       detail: g.details || g.status,
@@ -362,10 +365,6 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
 
     const discountAlerts = (data?.discountCodes || []).flatMap((dc) => {
       const items: { id: string; title: string; detail: string; time: string }[] = [];
-      const end = describeEndMismatch(dc.ends_at_pt, dc.shopify_ends_at_pt);
-      if (end.kind !== 'none') {
-        items.push({ id: `disc-end-${dc.id}`, title: `Discount ${dc.code}`, detail: end.message, time: '' });
-      }
       const missing: string[] = [];
       if (!dc.excludes_lucky_bags) missing.push('Lucky Bags');
       if (!dc.excludes_subscription_box) missing.push('Sub Box');

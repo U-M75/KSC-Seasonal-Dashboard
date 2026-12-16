@@ -131,8 +131,10 @@ export default function ForwardView({
     return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [seasonAssets]);
 
+  // Discount end-time guardrail is intentionally hidden; end times are reviewed in Discount Code Validator.
   const seasonGuardrails = useMemo(
-    () => guardrails.filter((g) => g.season_id === season.id),
+    () =>
+      guardrails.filter((g) => g.season_id === season.id && g.check_type !== 'discount_end_time'),
     [guardrails, season.id]
   );
 
