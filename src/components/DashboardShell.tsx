@@ -286,6 +286,24 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
     [auth.user, mergeSyncedSnapshots]
   );
 
+  // Whenever the store changes (or its data arrives), make sure the selected season belongs to it.
+  useEffect(() => {
+    const payload = brandDataMap[storeScope];
+    if (!payload?.seasons?.length) return;
+    const ownSeasons = payload.seasons.filter((s) => (s.store_scope || 'KSC') === storeScope);
+    const pool = ownSeasons.length > 0 ? ownSeasons : payload.seasons;
+    const stillValid = pool.some((s) => s.id === selectedSeasonId);
+    if (stillValid) return;
+    const pick =
+      pool.find((s) => s.name === 'Pink Friday' && s.year === 2026) ||
+      pool.find((s) => s.name === 'Pink Friday') ||
+      pool[0];
+    if (pick) {
+      setSelectedSeasonName(pick.name);
+      setSelectedSeasonId(pick.id);
+    }
+  }, [storeScope, brandDataMap, selectedSeasonId]);
+
   // On initial authenticated mount, load the saved data once (no external API calls)
   useEffect(() => {
     if (!auth.authenticated || !auth.user) return;
@@ -453,9 +471,10 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
                   key={sc}
                   type="button"
                   onClick={() => {
-                    // Show the cached workspace instantly, then re-fetch this store in the
-                    // background so the dashboard never stays stale after switching.
                     setStoreScope(sc);
+                    // Store not loaded yet (e.g. a non-admin session or a failed first load):
+                    // read it once from the saved data. Never calls Shopify/Omnisend.
+                    if (!brandDataMap[sc]) void refreshActiveStore({ scope: sc });
                   }}
                   className="rounded-[8px] px-2.5 py-1 transition"
                   style={{
