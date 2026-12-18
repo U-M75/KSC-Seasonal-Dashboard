@@ -8,6 +8,7 @@ Built with Next.js 15, React 18, TypeScript, Supabase/PostgreSQL, and Slack DM o
 
 ## Requirements
 
+
 - Node.js **22 or newer** (verified with 22.14.0)
 - npm 10+
 - A Supabase project for shared/persistent use
