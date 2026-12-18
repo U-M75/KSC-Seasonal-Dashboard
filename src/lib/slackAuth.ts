@@ -10,6 +10,11 @@ export interface SlackDirectoryMember {
   is_guest: boolean;
 }
 
+export interface SlackOtpMessageRef {
+  slackChannel?: string | null;
+  slackMessageTs?: string | null;
+}
+
 let cachedSlackUsers: SlackDirectoryMember[] | null = null;
 let slackUsersCacheExpiry = 0;
 
@@ -20,56 +25,154 @@ export function isStagingMode(): boolean {
   return false;
 }
 
+/**
+ * Uses the existing SLACK_BOT_TOKEN Vercel variable—no new variable is required.
+ * Its value must be the dedicated Seasonal Dashboard app's xoxb token, not an
+ * old KSC Tickets token. Browser-supplied tokens are never accepted.
+ */
+export function getSeasonalSlackBotToken(): string {
+  return String(process.env.SLACK_BOT_TOKEN || '').trim();
+}
+
+export function requireSeasonalSlackBotToken(): string {
+  const token = getSeasonalSlackBotToken();
+  if (!token) {
+    throw new Error(
+      'SLACK_BOT_TOKEN is not configured. Set this existing variable to the Seasonal Dashboard app Bot User OAuth Token.'
+    );
+  }
+  return token;
+}
+
+async function slackJsonRequest(method: string, token: string, body?: Record<string, unknown>) {
+  const res = await fetch(`${SLACK_API_BASE}/${method}`, {
+    method: body ? 'POST' : 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(body ? { 'Content-Type': 'application/json; charset=utf-8' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const data = await res.json().catch(() => ({}));
+  return { res, data };
+}
+
 export async function sendSlackDirectMessage(opts: {
   email: string;
   text: string;
-  token?: string;
   isSecurityOtp?: boolean;
 }) {
-  const token = (opts.token || process.env.SLACK_BOT_TOKEN || '').trim();
-  if (!token) {
-    throw new Error('SLACK_BOT_TOKEN is not configured.');
-  }
-
-  const lookupRes = await fetch(
-    `${SLACK_API_BASE}/users.lookupByEmail?email=${encodeURIComponent(opts.email)}`,
-    { headers: { Authorization: `Bearer ${token}` } }
+  const token = requireSeasonalSlackBotToken();
+  const lookup = await slackJsonRequest(
+    `users.lookupByEmail?email=${encodeURIComponent(opts.email)}`,
+    token
   );
-  const lookupData = await lookupRes.json();
-  if (!lookupData.ok || !lookupData.user?.id) {
-    throw new Error(`Slack user lookup failed for ${opts.email}: ${lookupData.error || 'Not found'}`);
+  if (!lookup.res.ok || !lookup.data.ok || !lookup.data.user?.id) {
+    throw new Error(
+      `Slack user lookup failed for ${opts.email}: ${lookup.data.error || 'Not found'}`
+    );
   }
 
-  const openRes = await fetch(`${SLACK_API_BASE}/conversations.open`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json; charset=utf-8',
-    },
-    body: JSON.stringify({ users: lookupData.user.id }),
+  const open = await slackJsonRequest('conversations.open', token, {
+    users: lookup.data.user.id,
   });
-  const openData = await openRes.json();
-  if (!openData.ok || !openData.channel?.id) {
-    throw new Error(`Failed to open Slack DM with ${opts.email}: ${openData.error || 'Unknown'}`);
+  if (!open.res.ok || !open.data.ok || !open.data.channel?.id) {
+    throw new Error(
+      `Failed to open Slack DM with ${opts.email}: ${open.data.error || 'Unknown error'}`
+    );
   }
 
-  const postRes = await fetch(`${SLACK_API_BASE}/chat.postMessage`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json; charset=utf-8',
-    },
-    body: JSON.stringify({
-      channel: openData.channel.id,
-      text: opts.text,
-      mrkdwn: true,
-    }),
+  const post = await slackJsonRequest('chat.postMessage', token, {
+    channel: open.data.channel.id,
+    text: opts.text,
+    mrkdwn: true,
   });
-  const postData = await postRes.json();
-  if (!postData.ok) {
-    throw new Error(`Failed to send Slack DM to ${opts.email}: ${postData.error || 'Unknown'}`);
+  if (!post.res.ok || !post.data.ok) {
+    throw new Error(
+      `Failed to send Slack DM to ${opts.email}: ${post.data.error || 'Unknown error'}`
+    );
   }
-  return postData;
+  return {
+    ...post.data,
+    channel: post.data.channel || open.data.channel.id,
+    ts: post.data.ts,
+  };
+}
+
+/** Delete the original OTP message after successful verification. */
+export async function deleteSlackOtpMessage(
+  ref: SlackOtpMessageRef
+): Promise<{ ok: boolean; error?: string }> {
+  const channel = String(ref.slackChannel || '').trim();
+  const ts = String(ref.slackMessageTs || '').trim();
+  // Local demo/bypass challenges have no Slack message.
+  if (!channel || !ts) return { ok: true };
+
+  try {
+    const token = requireSeasonalSlackBotToken();
+    const { res, data } = await slackJsonRequest('chat.delete', token, { channel, ts });
+    if (res.ok && data.ok) return { ok: true };
+    // Already removed is equivalent to the desired end state.
+    if (data.error === 'message_not_found' || data.error === 'channel_not_found') {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      error: `Slack could not delete the used code: ${data.error || `HTTP ${res.status}`}. Please contact the app developer.`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: `${error instanceof Error ? error.message : 'Slack delete failed'} Please contact the app developer.`,
+    };
+  }
+}
+
+export function isRecentSavedRecordTimestamp(
+  value: unknown,
+  now = Date.now(),
+  maxAgeMs = 5 * 60 * 1000
+): boolean {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  const timestamp = new Date(value).getTime();
+  return Number.isFinite(timestamp) &&
+    timestamp <= now + 30_000 &&
+    now - timestamp <= maxAgeMs;
+}
+
+export function getOpenTeamChecklistItems<
+  T extends {
+    season_id: string;
+    store_scope?: string;
+    team: string;
+    completed: boolean;
+  }
+>(items: T[], seasonId: string, storeScope: string, team: string): T[] {
+  return items.filter(
+    (item) =>
+      item.season_id === seasonId &&
+      item.store_scope === storeScope &&
+      item.team === team &&
+      item.completed === false
+  );
+}
+
+export function limitSlackDirectoryToAppUsers(
+  members: SlackDirectoryMember[],
+  appUsers: Array<{ email?: string | null; slack_user_id?: string | null }>
+): SlackDirectoryMember[] {
+  const emails = new Set(
+    appUsers.map((user) => String(user.email || '').trim().toLowerCase()).filter(Boolean)
+  );
+  const slackIds = new Set(
+    appUsers.map((user) => String(user.slack_user_id || '').trim()).filter(Boolean)
+  );
+  return members.filter(
+    (member) =>
+      (member.email && emails.has(member.email.trim().toLowerCase())) ||
+      (member.slack_user_id && slackIds.has(member.slack_user_id.trim()))
+  );
 }
 
 export async function fetchSlackWorkspaceUsers(opts?: {
@@ -80,10 +183,8 @@ export async function fetchSlackWorkspaceUsers(opts?: {
     return cachedSlackUsers;
   }
 
-  const token = process.env.SLACK_BOT_TOKEN?.trim();
-  if (!token) {
-    return [];
-  }
+  const token = getSeasonalSlackBotToken();
+  if (!token) return [];
 
   try {
     let allMembers: Array<Record<string, unknown>> = [];
@@ -97,13 +198,23 @@ export async function fetchSlackWorkspaceUsers(opts?: {
 
       const res = await fetch(url, {
         headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(15_000),
       });
       const data = await res.json();
-      if (!data.ok || !Array.isArray(data.members)) break;
+      if (!res.ok || !data.ok || !Array.isArray(data.members)) {
+        throw new Error(`Slack directory failed: ${data.error || `HTTP ${res.status}`}`);
+      }
 
       allMembers = allMembers.concat(data.members);
-      cursor = data.response_metadata?.next_cursor || null;
-    } while (cursor && pageCount < 50);
+      const nextCursor = String(data.response_metadata?.next_cursor || '').trim();
+      if (nextCursor && nextCursor === cursor) {
+        throw new Error('Slack directory returned a repeating cursor.');
+      }
+      cursor = nextCursor || null;
+      if (cursor && pageCount >= 50) {
+        throw new Error('Slack directory exceeded 10,000 members; no partial directory was returned.');
+      }
+    } while (cursor);
 
     const filtered: SlackDirectoryMember[] = allMembers
       .filter((m) => !m.deleted && !m.is_bot && m.id !== 'USLACKBOT')
@@ -134,7 +245,7 @@ export async function fetchSlackWorkspaceUsers(opts?: {
     cachedSlackUsers = filtered;
     slackUsersCacheExpiry = now + 5 * 60 * 1000;
     return filtered;
-  } catch {
-    return [];
+  } catch (error) {
+    throw new Error(error instanceof Error ? error.message : 'Slack directory unavailable.');
   }
 }

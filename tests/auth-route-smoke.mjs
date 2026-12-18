@@ -294,7 +294,7 @@ const openReminderControl = expectStatus(await request('/api/slack/notify', {
     storeScope: 'KSC', team: 'inventory', openCount: 0, details: 'Forged evidence',
   },
 }), 400, 'open Teams reminder control reaches saved-evidence/configured check');
-assert.match(openReminderControl.json.error, /SEASONAL_SLACK_BOT_TOKEN or SLACK_CHANNEL_ID is not configured/);
+assert.match(openReminderControl.json.error, /SLACK_BOT_TOKEN or SLACK_CHANNEL_ID is not configured/);
 
 const scopedDirectory = expectStatus(await request('/api/users/slack-directory', {
   email: 'scoped-admin@example.com',

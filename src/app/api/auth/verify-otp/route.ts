@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  consumeOtpChallenge,
   createSessionToken,
   setSessionCookieOnResponse,
   verifyOtpChallengeToken,
 } from '@/lib/auth';
 import { isAllowedUser, resolveAppUserAccess } from '@/lib/appUsers';
+import { deleteSlackOtpMessage } from '@/lib/slackAuth';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,7 +24,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const verification = verifyOtpChallengeToken(challengeToken, email, code);
+    const verification = await verifyOtpChallengeToken(challengeToken, email, code, 'signin');
     if (!verification.valid || !verification.payload) {
       return NextResponse.json(
         { ok: false, error: verification.error || 'Invalid or expired verification code.' },
@@ -42,6 +44,12 @@ export async function POST(req: NextRequest) {
     }
 
     const access = await resolveAppUserAccess(verification.payload.email);
+    if (!access.is_active) {
+      return NextResponse.json(
+        { ok: false, error: 'Access restricted. Your account role or website scope is invalid.' },
+        { status: 403 }
+      );
+    }
     const user = {
       ...access,
       email: verification.payload.email,
@@ -49,49 +57,36 @@ export async function POST(req: NextRequest) {
       avatar: access.avatar || verification.payload.avatar || null,
     };
 
-    const token = createSessionToken(user);
-
-    const slackToken = process.env.SLACK_BOT_TOKEN?.trim();
-    const userId = verification.payload.userId;
-    if (slackToken && userId) {
-      try {
-        const formattedTime = new Intl.DateTimeFormat('en-US', {
-          month: 'short',
-          day: 'numeric',
-          hour: 'numeric',
-          minute: '2-digit',
-          hour12: true,
-          timeZone: 'America/Los_Angeles',
-        }).format(new Date());
-        const confirmText = `✅ Code used to sign in to KSC Seasonal Operations Hub on ${formattedTime}.\nIf this wasn't you, tell Zunair right away.`;
-        const openRes = await fetch('https://slack.com/api/conversations.open', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${slackToken}`,
-          },
-          body: JSON.stringify({ users: userId }),
-        });
-        const openData = await openRes.json().catch(() => ({}));
-        const channel = openData.ok && openData.channel?.id ? openData.channel.id : userId;
-        await fetch('https://slack.com/api/chat.postMessage', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${slackToken}`,
-          },
-          body: JSON.stringify({ channel, text: confirmText }),
-        });
-      } catch {
-        // Non-blocking Slack confirmation DM
-      }
+    // Consume the code and remove the original Slack DM before creating a session.
+    // No second "code used" message is posted, so no OTP remains visible in Slack.
+    const cleanup = await deleteSlackOtpMessage(verification.payload);
+    if (!cleanup.ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            cleanup.error ||
+            'The code was verified but its Slack message could not be removed. Please contact the app developer and request a new code.',
+        },
+        { status: 500 }
+      );
     }
+
+    const consumed = await consumeOtpChallenge(verification.payload, 'signin');
+    if (!consumed.ok) {
+      return NextResponse.json(
+        { ok: false, error: consumed.error || 'This verification code is no longer valid.' },
+        { status: 409 }
+      );
+    }
+
+    const token = createSessionToken(user);
 
     const res = NextResponse.json({
       ok: true,
       user,
       role: user.role,
-      message: `Welcome to KSC Seasonal Operations Hub (${user.role === 'admin' ? 'Super User' : user.role})!`,
+      message: `Welcome to Seasonal Operations Hub (${user.role === 'admin' ? 'Super User' : user.role})!`,
     });
     setSessionCookieOnResponse(res, token);
     return res;

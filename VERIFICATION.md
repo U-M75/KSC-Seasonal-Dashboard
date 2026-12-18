@@ -4,6 +4,14 @@
 **Application runtime:** Node.js 22.14.0, Next.js 15.5.31, ESLint 9.39.5  
 **Scope:** local source, optimized production server, local capturing Supabase fixture, embedded PostgreSQL, and Chromium. No hosted project or live provider account was used.
 
+## Existing-environment compatibility revision
+
+- **No new Vercel variable or Supabase project is required.** Current direct environment names were compared with original commit `dfd2f71`; there are no additions. The dynamic website-scoped Shopify/Omnisend names were also present originally.
+- Slack again reads the original **`SLACK_BOT_TOKEN`** variable. Its value should be updated to the dedicated Seasonal Dashboard app token; no replacement variable is needed.
+- Existing Supabase URL/key variables are unchanged. The **existing database** must still run `20261218000000_seasonal_qc.sql` once; current code cannot run against the unmigrated old schema that produced the missing-column error.
+- Added advanced environment lookups were removed. Defaults apply without creating additional variables, and the setup template contains only original names.
+- Post-revision verification passed: **17/17 library tests**, typecheck, **0 errors/16 warnings**, optimized build, **45/45 signed routes**, and **8/8 Chromium checks**. A safe status GET using only the original Slack variables and dummy local values returned `configured: true`; it made no external Slack request and sent no message.
+
 ## Final result summary
 
 | Check | Result |
@@ -15,7 +23,7 @@
 | ESLint CLI | **0 errors, 16 warnings** |
 | Optimized production build | **Passed**, including lint and type validation |
 | Signed production HTTP authorization/routes | **45/45 passed** |
-| Credential-stripped local-demo HTTP routes | **41/41 passed** on Next 15.5.31 |
+| Credential-stripped local-demo HTTP routes | **41/41 passed earlier** on Next 15.5.31; not rerun after the existing-environment revision |
 | Signed optimized-production Chromium | **8/8 checks passed**, no page/console errors |
 | Combined SQL regeneration | **Byte-identical** |
 | Fresh/upgraded campaign-row audit | **Passed**: 25 fresh rows, 26 upgraded-legacy rows |
@@ -78,7 +86,7 @@ The mock does not persist or forward data. These checks prove application author
 
 `tests/route-smoke.mjs` passed **41/41 checks** on Next 15.5.31 using the explicit local demo identity and in-memory store. Coverage included dashboard scope metadata, integration year validation, checklist variant/manual associations, session-owned completion, artwork signatures/attestations/version increments, saved-evidence Slack guards, proposed Lunar mutation guards, and curated Claude generation/adoption/prompt-version behavior.
 
-This run used `next dev`, because production intentionally disables demo bypass. Later changes were limited to documentation, test harnesses, and the ESLint script/config; application source was not changed afterward. The final optimized build and signed production suites were rerun after those changes.
+This run used `next dev`, because production intentionally disables demo bypass. The later existing-environment revision changed Slack variable lookup and removed added advanced environment lookups. The optimized build, signed production routes, and Chromium suites were rerun afterward; this resource-limited dev-only demo suite was **not** rerun after that revision.
 
 ## Signed optimized-production Chromium suite
 
@@ -123,7 +131,7 @@ These are disposable local PostgreSQL results, not a hosted Supabase migration c
 - Conflict-marker scan across source, scripts, SQL, tests, and documentation: no matches.
 - Credential-pattern scan for private keys and common Slack/Anthropic/Shopify/Supabase secret formats: no matches.
 - Only `.env.example` was present; no real `.env` or `.env.local` was found.
-- Source comparison against the clean validated candidate showed only intended final documentation/test/lint changes and formatting-only config/dependency-order differences.
+- Source comparison against the clean validated candidate showed the intended documentation/test/lint changes, formatting-only config differences, and the reviewed existing-environment compatibility revision. A separate original-commit comparison confirmed **no added environment variable names**.
 - `next-env.d.ts` and `tsconfig.tsbuildinfo` are generated and excluded from the upload archive, along with `.next/`, `node_modules/`, logs, and existing ZIP files.
 
 ## Explicit limitations / required go-live verification

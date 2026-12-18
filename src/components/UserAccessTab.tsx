@@ -3,7 +3,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AuthenticatedSeasonalUser,
+  canonicalPermissionValues,
   hasUserAccessPrivilege,
+  requiresUserAccessElevation,
+  resolveUserAccessPolicy,
   SeasonalRole,
   SeasonalStoreScope,
   SeasonalTabId,
@@ -88,7 +91,7 @@ const ROLE_PRESETS: Record<
   },
   admin: {
     label: 'Super User (Admin)',
-    description: 'Full access to all tabs, brands, Claude prompt approval & team access control.',
+    description: 'Full access to assigned tabs and website scope, Claude prompt approval & team access control.',
     requiresDoubleVerification: true,
     tabs: ['past', 'forward', 'claude', 'teams', 'user_access'],
     permissions: {
@@ -117,13 +120,13 @@ const PERMISSION_CONFIGS = [
   },
   {
     key: 'approve_claude_prompts',
-    label: 'Approve Claude AI Prompts (Roxy Gate)',
+    label: 'Approve Claude AI Prompts (Verified Gate)',
     desc: 'Unlocks live AI calls for optimization suggestions.',
   },
   {
     key: 'edit_guardrails',
-    label: 'Run & Edit Launch Guardrails',
-    desc: 'Audit discount end-times, exclusions, and SMS credit balances.',
+    label: 'Edit Season Plans & Launch Guardrails',
+    desc: 'Create/update planning tasks and checklists; run saved-record audits. No external verification is implied.',
   },
   {
     key: 'sync_integrations',
@@ -173,7 +176,7 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
     slack_user_id: '',
     avatar_url: '',
     role: 'viewer' as SeasonalRole,
-    store_scope: 'ALL' as SeasonalStoreScope,
+    store_scope: (currentUser?.store_scope === 'ALL' ? 'KSC' : currentUser?.store_scope || 'KSC') as SeasonalStoreScope,
     allowed_tabs: [...ROLE_PRESETS.viewer.tabs],
     permissions: { ...ROLE_PRESETS.viewer.permissions },
     is_active: true,
@@ -292,9 +295,9 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
       slack_user_id: user.slack_user_id || '',
       avatar_url: user.avatar_url || '',
       role,
-      store_scope: user.store_scope || 'ALL',
+      store_scope: user.store_scope || 'KSC',
       allowed_tabs: Array.isArray(user.allowed_tabs) ? [...user.allowed_tabs] : [...preset.tabs],
-      permissions: { ...preset.permissions, ...(user.permissions_json || user.permissions || {}) },
+      permissions: canonicalPermissionValues(user),
       is_active: user.is_active !== false,
     });
     setActiveSubtab('assign');
@@ -320,7 +323,7 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
       slack_user_id: member.slack_user_id || '',
       avatar_url: member.avatar_url || '',
       role: 'viewer',
-      store_scope: 'ALL',
+      store_scope: currentUser?.store_scope === 'ALL' ? 'KSC' : currentUser?.store_scope || 'KSC',
       allowed_tabs: [...preset.tabs],
       permissions: { ...preset.permissions },
       is_active: true,
@@ -336,7 +339,7 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
       slack_user_id: '',
       avatar_url: '',
       role: 'viewer',
-      store_scope: 'ALL',
+      store_scope: currentUser?.store_scope === 'ALL' ? 'KSC' : currentUser?.store_scope || 'KSC',
       allowed_tabs: [...ROLE_PRESETS.viewer.tabs],
       permissions: { ...ROLE_PRESETS.viewer.permissions },
       is_active: true,
@@ -372,27 +375,13 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
     }));
   }
 
-  function checkRequires2FA(
-    targetEmail: string,
-    targetRole: SeasonalRole,
-    permissions: Record<string, boolean>,
-    isDeleting = false
-  ) {
-    if (bypassMode) return false;
-    const existing = users.find((u) => u.email?.toLowerCase() === targetEmail?.toLowerCase());
-    const isTargetAdmin = Boolean(existing && existing.role === 'admin');
-    const isElevatingToAdmin = targetRole === 'admin';
-    const isGrantingManageUser = Boolean(permissions?.manage_user_access);
-    return isTargetAdmin || isElevatingToAdmin || isGrantingManageUser || (isDeleting && isTargetAdmin);
-  }
-
-  async function requestDoubleVerificationOtp(targetEmail: string) {
+  async function requestDoubleVerificationOtp(targetEmail: string, targetScope?: SeasonalStoreScope) {
     setRequestingOtp(true);
     try {
       const res = await fetch('/api/users/request-superuser-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target_email: targetEmail }),
+        body: JSON.stringify({ target_email: targetEmail, target_scope: targetScope }),
       });
       const json = await res.json();
       if (res.ok && json.challenge_id) {
@@ -417,7 +406,10 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
     setVerificationCode('');
     setEmailConfirmationInput('');
     setIsVerificationModalOpen(true);
-    await requestDoubleVerificationOtp(targetEmail);
+    await requestDoubleVerificationOtp(
+      targetEmail,
+      typeof payload.store_scope === 'string' ? payload.store_scope as SeasonalStoreScope : undefined
+    );
   }
 
   async function handleConfirmDoubleVerification(e: React.FormEvent) {
@@ -469,11 +461,14 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
     const activeAdmins = users.filter(
       (u) => u.is_active !== false && hasUserAccessPrivilege(u)
     );
+    const nextPolicy = resolveUserAccessPolicy(existingTarget, formData);
     const willBeActiveAdmin =
       formData.is_active !== false &&
       hasUserAccessPrivilege({
-        role: formData.role,
-        permissions: formData.permissions,
+        role: nextPolicy.role,
+        allowed_tabs: nextPolicy.allowed_tabs,
+        permissions: nextPolicy.permissions_json,
+        permissions_json: nextPolicy.permissions_json,
       });
 
     if (currentEmail && currentEmail === targetEmail && !willBeActiveAdmin) {
@@ -488,6 +483,7 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
       existingTarget.is_active !== false &&
       hasUserAccessPrivilege(existingTarget) &&
       !willBeActiveAdmin &&
+      currentUser?.store_scope === 'ALL' &&
       activeAdmins.length <= 1
     ) {
       showMsg(
@@ -503,7 +499,7 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
       permissions_json: formData.permissions,
     };
 
-    if (checkRequires2FA(targetEmail, formData.role, formData.permissions)) {
+    if (requiresUserAccessElevation(existingTarget, payload)) {
       await triggerDoubleVerification('save', payload, targetEmail, 'Confirm Super User Changes');
       return;
     }
@@ -542,7 +538,7 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
       showMsg('Self-Lockout Blocked: You cannot suspend your own active account.', 'error');
       return;
     }
-    if (!nextActive && hasUserAccessPrivilege(user) && activeAdmins.length <= 1) {
+    if (!nextActive && currentUser?.store_scope === 'ALL' && hasUserAccessPrivilege(user) && activeAdmins.length <= 1) {
       showMsg(
         'Protection Error: Cannot suspend the last remaining active User Access admin.',
         'error'
@@ -557,7 +553,7 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
       permissions_json: user.permissions_json || user.permissions || {},
     };
 
-    if (checkRequires2FA(targetEmail, user.role, payload.permissions_json)) {
+    if (requiresUserAccessElevation(user, payload)) {
       await triggerDoubleVerification(
         'toggle',
         payload,
@@ -592,7 +588,7 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
       showMsg('Self-Lockout Blocked: You cannot delete your own active account.', 'error');
       return;
     }
-    if (user.is_active !== false && hasUserAccessPrivilege(user) && activeAdmins.length <= 1) {
+    if (user.is_active !== false && currentUser?.store_scope === 'ALL' && hasUserAccessPrivilege(user) && activeAdmins.length <= 1) {
       showMsg(
         'Protection Error: Cannot remove the last remaining active User Access admin.',
         'error'
@@ -600,7 +596,7 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
       return;
     }
 
-    if (checkRequires2FA(targetEmail, user.role, user.permissions_json || {}, true)) {
+    if (requiresUserAccessElevation(user, {})) {
       await triggerDoubleVerification(
         'delete',
         { email: targetEmail },
@@ -899,7 +895,7 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
                         </td>
                         <td>{renderRoleBadge(u.role)}</td>
                         <td>
-                          <span className="ua-scope-pill-badge">{u.store_scope || 'ALL'}</span>
+                          <span className="ua-scope-pill-badge">{u.store_scope || 'UNASSIGNED'}</span>
                         </td>
                         <td>
                           <span className="ua-tabs-count-badge">{tabCount} / 5 tabs</span>
@@ -983,6 +979,13 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
               </div>
             </div>
 
+            {currentUser?.store_scope !== 'ALL' && (
+              <p className="px-3 pt-3 text-[11px] font-semibold leading-relaxed" style={{ color: 'var(--brown-soft)' }}>
+                Website-scoped administrators only see Slack members already linked to users in this website.
+                Enter a new team member&apos;s email directly in the editor.
+              </p>
+            )}
+
             <div className="ua-slack-list">
               {filteredSlackMembers.length === 0 ? (
                 <div className="py-6 text-center text-xs font-semibold" style={{ color: 'var(--brown-soft)' }}>
@@ -1052,6 +1055,7 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
                     id="ua-login-email"
                     type="email"
                     required
+                    disabled={Boolean(formData.id)}
                     value={formData.email}
                     onChange={(e) =>
                       setFormData({ ...formData, email: e.target.value.toLowerCase() })
@@ -1100,6 +1104,7 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
                       key={sc.value}
                       type="button"
                       onClick={() => setFormData({ ...formData, store_scope: sc.value })}
+                      disabled={Boolean(currentUser && currentUser.store_scope !== 'ALL' && currentUser.store_scope !== sc.value)}
                       aria-pressed={formData.store_scope === sc.value}
                       className={`ua-scope-pill ${
                         formData.store_scope === sc.value ? 'active' : ''
@@ -1277,7 +1282,12 @@ export default function UserAccessTab({ currentUser }: UserAccessTabProps) {
                   <button
                     type="button"
                     onClick={() =>
-                      pendingAction && requestDoubleVerificationOtp(pendingAction.targetEmail)
+                      pendingAction && requestDoubleVerificationOtp(
+                        pendingAction.targetEmail,
+                        typeof pendingAction.payload.store_scope === 'string'
+                          ? pendingAction.payload.store_scope as SeasonalStoreScope
+                          : undefined
+                      )
                     }
                     disabled={requestingOtp}
                     className="text-xs font-bold text-[#6e3ea7] underline"

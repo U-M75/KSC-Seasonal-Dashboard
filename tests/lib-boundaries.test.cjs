@@ -253,6 +253,7 @@ test('integration metadata is limited to the authorized website and masks secret
     assert.ok(ksc.some((row) => row.key === 'SHOPIFY_STORE_DOMAIN_KSC'));
     assert.ok(!ksc.some((row) => row.key === 'SHOPIFY_STORE_DOMAIN_TKC'));
     assert.ok(ksc.some((row) => row.key === 'SESSION_SECRET'));
+    assert.ok(ksc.some((row) => row.key === 'SLACK_BOT_TOKEN'));
     assert.notEqual(ksc.find((row) => row.key === 'SHOPIFY_ADMIN_TOKEN_KSC').preview, 'do-not-expose');
     const all = envStatus.getIntegrationsStatus('ALL');
     assert.ok(all.some((row) => row.key === 'SHOPIFY_STORE_DOMAIN_TKC'));
