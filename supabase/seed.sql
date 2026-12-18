@@ -1,5 +1,5 @@
 -- KSC Seasonal Dashboard App - Idempotent Seed Data
--- Run after 20261203000000_init_seasonal_dashboard.sql
+-- Run after 20261218000000_seasonal_qc.sql. Seed inserts never overwrite live integration rows.
 
 -- 1. Seasons (Single Source of Truth in UTC, rendered in America/Los_Angeles PT)
 INSERT INTO public.seasons (name, slug, year, store_scope, start_at_pt, end_at_pt, status, notes)
@@ -10,7 +10,7 @@ VALUES
     2026,
     'KSC',
     '2026-11-27T08:00:00Z', -- Fri Nov 27, 2026 12:00 AM PST
-    '2026-12-01T07:59:00Z', -- Mon Nov 30, 2026 11:59 PM PST (includes Cyber Monday EOD window)
+    '2026-12-01T07:59:59Z', -- Mon Nov 30, 2026 11:59 PM PST (includes Cyber Monday EOD window)
     'completed',
     'Pink Friday 2026 (Fri–Mon EOD). Lessons logged: 12:01 PM Doorbuster->PF banner swap delayed ~58m, PINKFRIDAY2026 expired 11:59 AM instead of 11:59 PM, KSC/JL SMS credits ran low.'
   ),
@@ -20,7 +20,7 @@ VALUES
     2027,
     'KSC',
     '2027-11-26T05:00:00Z', -- Thu Nov 25, 2027 9:00 PM PST (Roxy rule: start 9pm PST next year)
-    '2027-11-30T07:59:00Z', -- Mon Nov 29, 2027 11:59 PM PST
+    '2027-11-30T07:59:59Z', -- Mon Nov 29, 2027 11:59 PM PST
     'draft',
     'Pink Friday 2027 Planner: Starting at 9:00 PM PST Thursday per Roxy rule. All banners require verified mobile versions.'
   ),
@@ -30,7 +30,7 @@ VALUES
     2026,
     'KSC',
     '2026-11-30T08:00:00Z', -- Mon Nov 30, 2026 12:00 AM PST
-    '2026-12-01T07:59:00Z', -- Mon Nov 30, 2026 11:59 PM PST
+    '2026-12-01T07:59:59Z', -- Mon Nov 30, 2026 11:59 PM PST
     'completed',
     'Cyber Monday 2026: Confirmed 11:59 PM PT end time (resolved 11:29pm vs 11:59pm recap mismatch). IT Geeks standby manual swap ready.'
   ),
@@ -40,7 +40,7 @@ VALUES
     2026,
     'KSC',
     '2026-11-26T20:00:00Z', -- Thu Nov 26, 2026 12:00 PM PST (Teaser window)
-    '2026-11-27T07:59:00Z', -- Thu Nov 26, 2026 11:59 PM PST
+    '2026-11-27T07:59:59Z', -- Thu Nov 26, 2026 11:59 PM PST
     'completed',
     'Teaser banner only: Roxy rule states no sale banner before exact sale start.'
   ),
@@ -50,7 +50,7 @@ VALUES
     2026,
     'KSC',
     '2026-12-10T08:00:00Z', -- Thu Dec 10, 2026 12:00 AM PST
-    '2026-12-26T07:59:00Z', -- Fri Dec 25, 2026 11:59 PM PST
+    '2026-12-26T07:59:59Z', -- Fri Dec 25, 2026 11:59 PM PST
     'in_progress',
     'Priority Q4 Launch: Christmas 2026 storefront, gift guide, and Flow sale-tag timers. Shop All sorted with Christmas on top.'
   ),
@@ -60,7 +60,7 @@ VALUES
     2027,
     'KSC',
     '2027-01-05T08:00:00Z', -- Tue Jan 5, 2027 12:00 AM PST
-    '2027-01-25T07:59:00Z', -- Sun Jan 24, 2027 11:59 PM PST
+    '2027-01-25T07:59:59Z', -- Sun Jan 24, 2027 11:59 PM PST
     'draft',
     'Winter 2027 clearance & cozy slime collection drop.'
   ),
@@ -70,7 +70,7 @@ VALUES
     2027,
     'KSC',
     '2027-02-01T08:00:00Z', -- Mon Feb 1, 2027 12:00 AM PST
-    '2027-02-15T07:59:00Z', -- Sun Feb 14, 2027 11:59 PM PST
+    '2027-02-15T07:59:59Z', -- Sun Feb 14, 2027 11:59 PM PST
     'draft',
     'Valentine''s 2027 fixed-month schedule.'
   ),
@@ -80,7 +80,7 @@ VALUES
     2027,
     'KSC',
     '2027-03-15T07:00:00Z', -- Mon Mar 15, 2027 12:00 AM PDT
-    '2027-03-29T06:59:00Z', -- Sun Mar 28, 2027 11:59 PM PDT (Easter 2027 = Mar 28)
+    '2027-03-29T06:59:59Z', -- Sun Mar 28, 2027 11:59 PM PDT (Easter 2027 = Mar 28)
     'draft',
     'Moving-date holiday tied to real Easter date: Sun Mar 28, 2027 (Apr 16 in 2028).'
   ),
@@ -90,16 +90,11 @@ VALUES
     2026,
     'KSC',
     '2026-09-15T07:00:00Z', -- Tue Sep 15, 2026 12:00 AM PDT
-    '2026-11-01T06:59:00Z', -- Sat Oct 31, 2026 11:59 PM PDT
+    '2026-11-01T06:59:59Z', -- Sat Oct 31, 2026 11:59 PM PDT
     'completed',
     'Fall & Halloween 2026 collection. Keep SKUs controlled by inventory, never Draft.'
   )
-ON CONFLICT (slug, year, store_scope) DO UPDATE SET
-  name = EXCLUDED.name,
-  start_at_pt = EXCLUDED.start_at_pt,
-  end_at_pt = EXCLUDED.end_at_pt,
-  status = EXCLUDED.status,
-  notes = EXCLUDED.notes;
+ON CONFLICT (slug, year, store_scope) DO NOTHING;
 
 -- 2. Past Snapshots (Pink Friday 2018-2026, Best Year = 2025)
 INSERT INTO public.season_past_snapshots (
@@ -126,17 +121,7 @@ VALUES
    'First $100k+ Pink Friday weekend; introduced pastel Pink Friday branding over standard Black Friday.'),
   ('pink-friday', 2018, '2018-11-23T08:00:00Z', '2018-11-27T07:59:59Z', 78400.00, 0.00, 0.00, -75.38, -240050.00, FALSE, 'KSCBF18',
    'Baseline Omnisend archive year. Single Friday launch blast + Monday last-chance reminder.')
-ON CONFLICT (season_slug, year) DO UPDATE SET
-  window_start_pt = EXCLUDED.window_start_pt,
-  window_end_pt = EXCLUDED.window_end_pt,
-  total_sales = EXCLUDED.total_sales,
-  prior_year_diff_pct = EXCLUDED.prior_year_diff_pct,
-  prior_year_diff_amt = EXCLUDED.prior_year_diff_amt,
-  best_year_diff_pct = EXCLUDED.best_year_diff_pct,
-  best_year_diff_amt = EXCLUDED.best_year_diff_amt,
-  is_best_year = EXCLUDED.is_best_year,
-  top_discount_code = EXCLUDED.top_discount_code,
-  post_season_retrospective = EXCLUDED.post_season_retrospective;
+ON CONFLICT (season_slug, year, store_scope) DO NOTHING;
 
 -- Also seed Christmas & Cyber Monday past snapshots for season switcher
 INSERT INTO public.season_past_snapshots (
@@ -153,10 +138,7 @@ VALUES
    'Manual standby swap prevented banner overlap; 15k non-clicker segment recovered late-day orders.'),
   ('cyber-monday', 2025, '2025-12-01T08:00:00Z', '2025-12-02T07:59:59Z', 89670.00, 22.50, 16470.00, 0.00, 0.00, TRUE, 'CYBER25',
    'Best Cyber Monday single-day volume.')
-ON CONFLICT (season_slug, year) DO UPDATE SET
-  total_sales = EXCLUDED.total_sales,
-  is_best_year = EXCLUDED.is_best_year,
-  post_season_retrospective = EXCLUDED.post_season_retrospective;
+ON CONFLICT (season_slug, year, store_scope) DO NOTHING;
 
 -- 3. Season Campaigns (Omnisend Email, SMS & Social 2018-2026)
 INSERT INTO public.season_campaigns (
@@ -176,7 +158,7 @@ VALUES
    '/campaigns/pf-2026-email-sun.svg', 'https://app.omnisend.com/campaigns/pf26-sun-am', '2026-11-29T17:00:00Z', 3610, 2.84, 29800.00, 41800, 0.00),
   ('pink-friday', 2026, 'email', 'omni-pf26-nonclickers', 'Sunday 15k Non-Clickers Resend', 'We fixed the code! Take 25% OFF with PINKFRIDAY2026 before midnight PT',
    '/campaigns/pf-2026-email-resend.svg', 'https://app.omnisend.com/campaigns/pf26-nonclickers', '2026-11-30T02:00:00Z', 2940, 3.75, 29140.00, 15100, 0.00),
-  ('pink-friday', 2026, 'email', 'omni-pf26-cyber', 'Cyber Monday 12 AM Launch', 'CYBER MONDAY IS LIVE: Final hours for 25% OFF (CYBER2026)',
+  ('cyber-monday', 2026, 'email', 'omni-pf26-cyber', 'Cyber Monday 12 AM Launch', 'CYBER MONDAY IS LIVE: Final hours for 25% OFF (CYBER2026)',
    '/campaigns/pf-2026-cyber.svg', 'https://app.omnisend.com/campaigns/pf26-cyber', '2026-11-30T08:00:00Z', 7150, 5.12, 84200.00, 42600, 0.00),
 
   -- 2025 Pink Friday (BEST YEAR)
@@ -186,7 +168,7 @@ VALUES
    '/campaigns/pf-2025-sms.svg', 'https://app.omnisend.com/campaigns/pf25-sms', '2025-11-28T16:30:00Z', 6840, 7.25, 74200.00, 35400, 890.00),
   ('pink-friday', 2025, 'social', 'social-pf25-reel', 'IG/TikTok Pink Friday Launch Reel', 'Pink Friday is officially LIVE at Kawaii Slime Company! 30% OFF all slimes + Lucky Bags!',
    '/campaigns/pf-2025-social.svg', 'https://instagram.com/kawaiislimecompany', '2025-11-28T17:00:00Z', 4120, 3.40, 36080.00, 92000, 0.00),
-  ('pink-friday', 2025, 'email', 'omni-pf25-cyber', '2025 Cyber Monday Finale', 'CYBER MONDAY: Last chance for our biggest sale of 2025!',
+  ('cyber-monday', 2025, 'email', 'omni-pf25-cyber', '2025 Cyber Monday Finale', 'CYBER MONDAY: Last chance for our biggest sale of 2025!',
    '/campaigns/pf-2025-cyber.svg', 'https://app.omnisend.com/campaigns/pf25-cyber', '2025-12-01T08:00:00Z', 7890, 5.65, 89670.00, 40100, 0.00),
 
   -- 2024 Pink Friday
@@ -224,13 +206,7 @@ VALUES
   -- Christmas 2025 Archive
   ('christmas', 2025, 'email', 'omni-xmas25-giftguide', '2025 Holiday Gift Guide Email', 'Unwrap the Sweetest Holiday Slimes — Order by Dec 18 for Christmas!',
    '/campaigns/pf-2025-email.svg', 'https://app.omnisend.com/campaigns/xmas25-giftguide', '2025-12-12T18:00:00Z', 6120, 4.95, 72300.00, 39500, 0.00)
-ON CONFLICT (season_slug, year, external_campaign_id) DO UPDATE SET
-  title = EXCLUDED.title,
-  subject_line_or_copy = EXCLUDED.subject_line_or_copy,
-  preview_image_url = EXCLUDED.preview_image_url,
-  total_clicks = EXCLUDED.total_clicks,
-  conversion_rate = EXCLUDED.conversion_rate,
-  revenue_generated = EXCLUDED.revenue_generated;
+ON CONFLICT (season_slug, year, external_campaign_id, store_scope) DO NOTHING;
 
 -- 4. Season Assets & Tasks (Forward View) for Pink Friday 2026 & Christmas 2026
 DO $$
@@ -366,11 +342,7 @@ BEGIN
      '2026-12-10T08:00:00Z', '2026-12-26T07:59:00Z', '2026-12-26T07:59:00Z',
      0, 0.00, TRUE, TRUE, TRUE, TRUE,
      'Pre-scheduled for Christmas 2026 window with full exclusions.')
-  ON CONFLICT (season_id, code, store_scope) DO UPDATE SET
-    shopify_ends_at_pt = EXCLUDED.shopify_ends_at_pt,
-    usage_count = EXCLUDED.usage_count,
-    sales_generated = EXCLUDED.sales_generated,
-    notes = EXCLUDED.notes;
+  ON CONFLICT (season_id, code, store_scope) DO NOTHING;
 
   -- 6. Guardrail Checks
   INSERT INTO public.season_guardrail_checks (season_id, check_type, status, details, verified_at)
@@ -412,10 +384,7 @@ BEGIN
     (xmas26_id, 'collection_sort_order', 'pass',
      'Christmas & Holiday Gift Guide pinned to #1 in Shop All.',
      '2026-12-02T19:00:00Z')
-  ON CONFLICT (season_id, check_type) DO UPDATE SET
-    status = EXCLUDED.status,
-    details = EXCLUDED.details,
-    verified_at = EXCLUDED.verified_at;
+  ON CONFLICT (season_id, check_type) DO NOTHING;
 
   -- 7. Claude Suggestions (Roxy Governance Gate)
   INSERT INTO public.claude_suggestions (
@@ -425,35 +394,35 @@ BEGIN
   VALUES
     (pf26_id, 'send_time', 'v1.0-pf',
      'You are KSC''s Seasonal Campaign Analyst. Analyze 2018-2026 Omnisend & Shopify Pink Friday performance in America/Los_Angeles PT. Recommend optimal email/SMS send windows, subject lines, and creative contrast rules while respecting store-level $59+ shipping.',
-     TRUE,
-     'Shift Pink Friday main launch from 12:00 AM PT to 9:00 PM PT Thursday night, and pre-schedule the 15k non-clicker resend segment for Sunday 6:00 PM PT.',
-     '2025 Best Year early VIP capture + 2026 Sunday 15k non-clicker segment ($29,140 recovered) proved evening PT engagement outperforms midnight fatigue.',
-     TRUE,
-     'Queued for Pink Friday 2027 tracking (baseline 2026 Fri–Mon EOD: $289,640 vs Best Year $318,450).'),
+     FALSE,
+     'DEMO / CURATED PLANNING PLACEHOLDER — Shift Pink Friday main launch from 12:00 AM PT to 9:00 PM PT Thursday night, and pre-schedule the 15k non-clicker resend segment for Sunday 6:00 PM PT.',
+     'DEMO SEED ONLY — no live performance evidence or measured lift is claimed.',
+     FALSE,
+     'No measured next-year result is recorded for this demo placeholder.'),
 
     (pf26_id, 'art_direction', 'v1.1-pf',
      'Review KSC seasonal banner & popup assets for mobile legibility (1080x1350 crop), code visibility, and brand contrast (avoid soft-pink-on-soft-pink).',
      FALSE,
-     'Use high-contrast berry-magenta badges (#BE185D) on cream (#FFFDF9) for exit-intent popups and place promo codes at >=28px bold font in the upper-third safe zone on mobile banners.',
-     'Resolves 2026 Incident #4 (mobile code cut-off) and Incident #5 (low-contrast exit popup).',
+     'DEMO / CURATED PLANNING PLACEHOLDER — Use high-contrast berry-magenta badges (#BE185D) on cream (#FFFDF9) for exit-intent popups and place promo codes at >=28px bold font in the upper-third safe zone on mobile banners.',
+     'DEMO SEED ONLY — validate artwork and incidents before using this planning placeholder.',
      FALSE,
-     'Awaiting Roxy prompt approval before generating Christmas 2026 & PF 2027 variations.'),
+     'No measured next-year result is recorded for this demo placeholder.'),
 
     (pf26_id, 'subject_line', 'v1.1-pf',
      'Generate 3 high-urgency Omnisend subject lines under 48 characters with explicit PT end-time clarity (AM/PM + 24h).',
      FALSE,
-     'Test: "25% OFF Pink Friday Ends TONIGHT 11:59 PM PT 🎀" vs "Final Hours: Your 25% OFF Slime Cart Expires Soon".',
-     'Eliminates customer ambiguity around noon vs midnight cutoff and lifts Sunday click-through rate.',
+     'DEMO / CURATED PLANNING PLACEHOLDER — Test: "25% OFF Pink Friday Ends TONIGHT 11:59 PM PT 🎀" vs "Final Hours: Your 25% OFF Slime Cart Expires Soon".',
+     'DEMO SEED ONLY — no engagement lift is claimed without verified campaign reports.',
      FALSE,
-     'Pending Roxy prompt approval.'),
+     'No measured next-year result is recorded for this demo placeholder.'),
 
     (xmas26_id, 'offer_structure', 'v1.0-xmas',
      'Evaluate KSC Christmas 2026 bundle tiers and shipping cutoff messaging against 2024–2025 Shopify AOV data.',
      FALSE,
-     'Highlight the $59+ free shipping threshold dynamically in the Gift Guide hero and pair 15% OFF bundles (MERRYKSC2026) with Dec 18 shipping countdown.',
-     'Avoids duplicate free-shipping discount codes while boosting AOV above $59.',
+     'DEMO / CURATED PLANNING PLACEHOLDER — Highlight the $59+ free shipping threshold dynamically in the Gift Guide hero and pair 15% OFF bundles (MERRYKSC2026) with Dec 18 shipping countdown.',
+     'DEMO SEED ONLY — margins, exclusions, shipping rules and AOV impact require verification.',
      FALSE,
-     'Pending Roxy prompt approval.')
+     'No measured next-year result is recorded for this demo placeholder.')
   ON CONFLICT (season_id, suggestion_type, prompt_version) DO NOTHING;
 
   -- 8. Team Checklists (Inventory, Web, Operations)
@@ -529,14 +498,7 @@ VALUES
     TRUE,
     'system'
   )
-ON CONFLICT (email) DO UPDATE SET
-  full_name = EXCLUDED.full_name,
-  role = 'admin',
-  store_scope = 'ALL',
-  allowed_tabs = EXCLUDED.allowed_tabs,
-  permissions_json = EXCLUDED.permissions_json,
-  is_active = TRUE,
-  updated_at = NOW();
+ON CONFLICT (email) DO NOTHING;
 
 -- 10. Multi-Brand (Jellyland & TKC) Seasons + Complete 8-Season Coverage (Zero Blank Screens)
 INSERT INTO public.seasons (name, slug, year, store_scope, start_at_pt, end_at_pt, status, notes)
@@ -554,7 +516,7 @@ SELECT
   END
 FROM public.seasons s
 CROSS JOIN (VALUES ('Jellyland'), ('TKC')) AS b(scope)
-WHERE s.store_scope = 'KSC'
+WHERE s.store_scope = 'KSC' AND s.slug <> 'lunar-year'
 ON CONFLICT (slug, year, store_scope) DO NOTHING;
 
 -- Fill snapshots for Cyber Monday, Thanksgiving, Winter, Fall, Valentine's, Easter
@@ -570,7 +532,7 @@ VALUES
   ('fall', 2026, '2026-09-15T07:00:00Z', '2026-11-01T06:59:59Z', 138400, 14.50, 17520, 0, 0, TRUE, 'SPOOKYSLIME26', 'Halloween pumpkin & boba charm restocks drove peak October weekend volume.'),
   ('valentines', 2026, '2026-02-01T08:00:00Z', '2026-02-15T07:59:59Z', 112600, 9.80, 10050, 0, 0, TRUE, 'SWEETSLIME26', 'Valentine Crush Bundle & 2-pack gift tins exceeded forecast by 9.8%.'),
   ('easter', 2026, '2026-03-22T07:00:00Z', '2026-04-06T06:59:59Z', 94200, 7.40, 6490, 0, 0, TRUE, 'BUNNYSLIME26', 'Pastel Easter Egg bundle + spring charms maintained steady basket size.')
-ON CONFLICT (season_slug, year) DO NOTHING;
+ON CONFLICT (season_slug, year, store_scope) DO NOTHING;
 
 -- Fill baseline campaigns, assets, guardrails, Claude playbooks & checklists for any season missing them
 INSERT INTO public.season_campaigns (
@@ -593,9 +555,9 @@ SELECT
   91000,
   0
 FROM public.seasons s
-WHERE s.store_scope = 'KSC'
+WHERE s.store_scope = 'KSC' AND s.slug <> 'lunar-year'
   AND NOT EXISTS (SELECT 1 FROM public.season_campaigns c WHERE c.season_slug = s.slug)
-ON CONFLICT (season_slug, year, external_campaign_id) DO NOTHING;
+ON CONFLICT (season_slug, year, external_campaign_id, store_scope) DO NOTHING;
 
 INSERT INTO public.season_assets_tasks (
   season_id, asset_type, title, owner_name, due_at_pt, go_live_at_pt, takedown_at_pt,
@@ -615,7 +577,8 @@ SELECT
   TRUE,
   CASE WHEN s.status = 'completed' THEN 'approved' ELSE 'uploaded' END
 FROM public.seasons s
-WHERE NOT EXISTS (SELECT 1 FROM public.season_assets_tasks a WHERE a.season_id = s.id)
+WHERE s.slug <> 'lunar-year'
+  AND NOT EXISTS (SELECT 1 FROM public.season_assets_tasks a WHERE a.season_id = s.id)
 ON CONFLICT (season_id, asset_type, title) DO NOTHING;
 
 INSERT INTO public.season_guardrail_checks (season_id, check_type, status, details, verified_at)
@@ -642,13 +605,14 @@ SELECT
   'send_time',
   'playbook-v1',
   'Analyze ' || s.name || ' ' || s.year || ' (' || s.store_scope || ') Shopify & Omnisend performance in America/Los_Angeles (PT).',
-  TRUE,
-  'Open VIP early access at 7:00 PM (19:00) PT, trigger main hero + static PNG SMS at 9:00 PM (21:00) PT, and schedule non-clicker resend 18h before 11:59 PM (23:59) PT close.',
-  'Curated Seasonal Playbook: Maximizes evening PT engagement and prevents early promo shutoff.',
-  (s.status = 'completed'),
-  'Baseline logged for next-year YoY comparison.'
+  FALSE,
+  'DEMO / CURATED PLANNING PLACEHOLDER — review VIP early access, main hero/SMS timing and resend timing only after verified data review.',
+  'Demo seed only. No engagement lift, performance evidence or external verification is claimed.',
+  FALSE,
+  'No measured next-year result is recorded for this demo placeholder.'
 FROM public.seasons s
-WHERE NOT EXISTS (SELECT 1 FROM public.claude_suggestions c WHERE c.season_id = s.id)
+WHERE s.slug <> 'lunar-year'
+  AND NOT EXISTS (SELECT 1 FROM public.claude_suggestions c WHERE c.season_id = s.id)
 ON CONFLICT (season_id, suggestion_type, prompt_version) DO NOTHING;
 
 INSERT INTO public.season_team_checklists (

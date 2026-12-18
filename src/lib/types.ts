@@ -8,6 +8,7 @@ export type SeasonName =
   | 'Thanksgiving'
   | 'Christmas'
   | 'Winter'
+  | 'Lunar Year'
   | 'Fall'
   | "Valentine's"
   | 'Easter';
@@ -40,6 +41,11 @@ export interface SeasonPastSnapshot {
   top_discount_code: string;
   post_season_retrospective: string;
   updated_at?: string;
+  data_source?: 'live' | 'seed';
+  sales_basis?: string;
+  currency_code?: string;
+  prior_year_comparison_available?: boolean;
+  best_year_comparison_available?: boolean;
 }
 
 export type CampaignChannel = 'email' | 'sms' | 'social';
@@ -56,11 +62,36 @@ export interface SeasonCampaign {
   preview_image_url: string;
   campaign_url: string;
   sent_at_pt: string;
-  total_clicks: number;
-  conversion_rate: number;
-  revenue_generated: number;
-  audience_size: number;
+  total_clicks: number | null;
+  /** Click-through rate (unique clicks / sent). Kept for backwards compatibility. */
+  conversion_rate: number | null;
+  revenue_generated: number | null;
+  audience_size: number | null;
   sms_cost_estimate: number;
+  /** Only rows explicitly synced from Omnisend may appear in the live archive. */
+  data_source?: 'live' | 'seed';
+  campaign_status?: 'sent' | 'started' | 'paused' | 'draft' | 'scheduled' | 'canceled' | string;
+  campaign_type?: 'regular' | 'abTest' | 'booster' | string;
+  sent_count?: number | null;
+  delivered_count?: number | null;
+  /** Delivery failures include bounces, invalid addresses and other failures. */
+  delivery_failed_count?: number | null;
+  delivery_failure_rate?: number | null;
+  /** @deprecated Use delivery_failed_count; Omnisend has no pure-bounce Reports metric. */
+  bounced_count?: number | null;
+  /** @deprecated Use delivery_failure_rate. */
+  bounce_rate?: number | null;
+  opened_count?: number | null;
+  opened_total_count?: number | null;
+  open_rate?: number | null;
+  spam_complaint_count?: number | null;
+  spam_complaint_rate?: number | null;
+  unique_clicks?: number | null;
+  attributed_orders?: number | null;
+  attributed_order_rate?: number | null;
+  unsubscribed_count?: number | null;
+  unsubscribe_rate?: number | null;
+  metrics_updated_at?: string | null;
 }
 
 export type AssetType =
@@ -72,6 +103,9 @@ export type AssetType =
   | 'sms_static'
   | 'social_post'
   | 'discount_code'
+  | 'discount_creation'
+  | 'email_marketing'
+  | 'reporting'
   | 'collection_setup';
 
 export type ApprovalStatus = 'pending' | 'uploaded' | 'approved' | 'changes_requested';
@@ -95,6 +129,7 @@ export interface SeasonAssetTask {
   approved_at: string | null;
   live_verified_by: string | null;
   live_verified_at: string | null;
+  live_verified_version?: number | null;
 }
 
 export type GuardrailCheckType =
@@ -125,10 +160,15 @@ export interface ClaudeSuggestion {
   prompt_version: string;
   system_prompt_text: string;
   prompt_approved_by_roxy: boolean;
+  prompt_approved_by?: string | null;
+  prompt_approved_at?: string | null;
+  prompt_approval_sha256?: string | null;
   suggestion_text: string;
   rationale: string;
   adopted: boolean;
   next_year_actual_result: string;
+  generation_mode?: 'curated' | 'live';
+  created_at?: string;
 }
 
 export type TeamType = 'inventory' | 'web' | 'operations';
@@ -146,6 +186,16 @@ export interface SeasonTeamChecklist {
   takedown_at_pt: string | null;
   completed: boolean;
   verified_by: string | null;
+  store_scope?: StoreScope;
+  product_id?: string | null;
+  variant_id?: string | null;
+  product_title?: string | null;
+  variant_title?: string | null;
+  target_status?: 'active' | 'no_change' | 'draft' | null;
+  current_price?: number | null;
+  requested_price?: number | null;
+  comments?: string | null;
+  task_type?: 'sku_status' | 'price_change' | 'web_task' | 'operations_task' | string | null;
 }
 
 export interface SeasonDiscountCode {
@@ -167,7 +217,18 @@ export interface SeasonDiscountCode {
   notes: string;
 }
 
+
+export interface IntegrationEnvironmentStatus {
+  key: string;
+  label: string;
+  group: 'Security' | 'Supabase' | 'Shopify' | 'Omnisend' | 'Slack' | 'Anthropic';
+  configured: boolean;
+  preview: string;
+  description: string;
+}
+
 export interface DashboardPayload {
+  integrations?: IntegrationEnvironmentStatus[];
   source: 'supabase' | 'local-fallback';
   activeScope?: StoreScope;
   seasons: Season[];

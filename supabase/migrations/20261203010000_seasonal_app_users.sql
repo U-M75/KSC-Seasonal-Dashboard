@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS public.seasonal_app_users (
   slack_user_id TEXT,
   avatar_url TEXT,
   role TEXT NOT NULL DEFAULT 'viewer' CHECK (role IN ('admin', 'marketing_lead', 'web_ops', 'viewer')),
-  store_scope TEXT NOT NULL DEFAULT 'ALL' CHECK (store_scope IN ('ALL', 'KSC', 'Jellyland', 'TKC')),
+  store_scope TEXT NOT NULL DEFAULT 'KSC' CHECK (store_scope IN ('ALL', 'KSC', 'Jellyland', 'TKC')),
   allowed_tabs TEXT[] NOT NULL DEFAULT ARRAY['past', 'forward']::TEXT[],
   permissions_json JSONB NOT NULL DEFAULT '{}'::JSONB,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS public.seasonal_app_users (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- CREATE TABLE IF NOT EXISTS does not change an existing default.
+ALTER TABLE public.seasonal_app_users ALTER COLUMN store_scope SET DEFAULT 'KSC';
 
 CREATE INDEX IF NOT EXISTS idx_seasonal_app_users_email ON public.seasonal_app_users (email);
 CREATE INDEX IF NOT EXISTS idx_seasonal_app_users_role ON public.seasonal_app_users (role);
@@ -33,12 +36,9 @@ CREATE TRIGGER trg_seasonal_app_users_updated_at
 
 ALTER TABLE public.seasonal_app_users ENABLE ROW LEVEL SECURITY;
 
+-- Remove the legacy direct-client policy. API routes use the service-role
+-- server client after session/scope authorization; anon/authenticated get no policy.
 DROP POLICY IF EXISTS "Allow service role and dashboard access to seasonal_app_users" ON public.seasonal_app_users;
-CREATE POLICY "Allow service role and dashboard access to seasonal_app_users"
-  ON public.seasonal_app_users
-  FOR ALL
-  USING (true)
-  WITH CHECK (true);
 
 -- Idempotent initial admin seeds: Zunair, Roxy, and Junaid
 INSERT INTO public.seasonal_app_users (
@@ -57,11 +57,4 @@ VALUES
    ARRAY['past', 'forward', 'claude', 'teams', 'user_access']::TEXT[],
    '{"manage_user_access":true,"approve_assets":true,"approve_claude_prompts":true,"sync_integrations":true,"send_slack_alerts":true,"edit_guardrails":true}'::JSONB,
    TRUE, 'system')
-ON CONFLICT (email) DO UPDATE SET
-  full_name = EXCLUDED.full_name,
-  role = 'admin',
-  store_scope = 'ALL',
-  allowed_tabs = EXCLUDED.allowed_tabs,
-  permissions_json = EXCLUDED.permissions_json,
-  is_active = TRUE,
-  updated_at = NOW();
+ON CONFLICT (email) DO NOTHING;

@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { createOtpChallengeToken, EMAIL_REGEX } from '@/lib/auth';
+import { createOtpChallengeToken, EMAIL_REGEX, getLatestOtpRequestAt } from '@/lib/auth';
 import { getAppUsersWithStatus, isAllowedUser } from '@/lib/appUsers';
+import { deleteSlackOtpMessage, getSeasonalSlackBotToken } from '@/lib/slackAuth';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,7 +49,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const lastRequest = otpRequestCooldownStore.get(email);
+    const lastRequest = Math.max(
+      otpRequestCooldownStore.get(email) || 0,
+      await getLatestOtpRequestAt(email, 'signin')
+    );
     if (lastRequest && Date.now() - lastRequest < OTP_REQUEST_COOLDOWN_MS) {
       const waitSeconds = Math.ceil((OTP_REQUEST_COOLDOWN_MS - (Date.now() - lastRequest)) / 1000);
       return NextResponse.json(
@@ -60,12 +64,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const slackToken = process.env.SLACK_BOT_TOKEN?.trim();
+    const slackToken = getSeasonalSlackBotToken();
     if (!slackToken) {
       return NextResponse.json(
         {
           ok: false,
-          error: 'SLACK_BOT_TOKEN is not configured on the server. Contact your administrator.',
+          error:
+            'SEASONAL_SLACK_BOT_TOKEN is not configured. Please contact the app developer.',
         },
         { status: 500 }
       );
@@ -75,6 +80,7 @@ export async function POST(req: NextRequest) {
     const lookupRes = await fetch(lookupUrl, {
       method: 'GET',
       headers: { Authorization: `Bearer ${slackToken}` },
+      signal: AbortSignal.timeout(15_000),
     });
     const lookupData = await lookupRes.json();
 
@@ -89,7 +95,7 @@ export async function POST(req: NextRequest) {
         {
           ok: false,
           error:
-            'No active Slack member found with this email. Please use the email registered on your KSC Slack account.',
+            'No active Slack member found with this email. Please use the email registered on your workspace Slack account.',
         },
         { status: 404 }
       );
@@ -115,14 +121,13 @@ export async function POST(req: NextRequest) {
 
     const code = Math.floor(100000 + crypto.randomInt(900000)).toString();
     const formattedCode = `${code.slice(0, 3)} ${code.slice(3)}`;
-    const challengeToken = createOtpChallengeToken({ email, userId, name, avatar, code });
 
     const dmText = [
-      'Your KSC Seasonal Operations Hub sign-in code:',
+      'Your Seasonal Operations Hub sign-in code:',
       '',
       formattedCode,
       '',
-      "Expires in 10 minutes. If you didn't ask for this, ignore it and let Zunair know.",
+      "Expires in 10 minutes. If you didn't ask for this, ignore it and please contact the app developer.",
     ].join('\n');
 
     const openRes = await fetch(`${SLACK_API_BASE}/conversations.open`, {
@@ -131,6 +136,7 @@ export async function POST(req: NextRequest) {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${slackToken}`,
       },
+      signal: AbortSignal.timeout(15_000),
       body: JSON.stringify({ users: userId }),
     });
     const openData = await openRes.json().catch(() => ({}));
@@ -142,6 +148,7 @@ export async function POST(req: NextRequest) {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${slackToken}`,
       },
+      signal: AbortSignal.timeout(15_000),
       body: JSON.stringify({ channel: targetChannel, text: dmText }),
     });
     const postDmData = await postDmRes.json();
@@ -154,6 +161,36 @@ export async function POST(req: NextRequest) {
         },
         { status: 500 }
       );
+    }
+
+    if (!postDmData.ts) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'Slack did not return a message ID for OTP cleanup. Please contact the app developer.',
+        },
+        { status: 500 }
+      );
+    }
+
+    let challengeToken: string;
+    try {
+      challengeToken = await createOtpChallengeToken({
+        email,
+        userId,
+        name,
+        avatar,
+        code,
+        slackChannel: postDmData.channel || targetChannel,
+        slackMessageTs: postDmData.ts,
+        purpose: 'signin',
+      });
+    } catch (error) {
+      await deleteSlackOtpMessage({
+        slackChannel: postDmData.channel || targetChannel,
+        slackMessageTs: postDmData.ts,
+      });
+      throw error;
     }
 
     otpRequestCooldownStore.set(email, Date.now());

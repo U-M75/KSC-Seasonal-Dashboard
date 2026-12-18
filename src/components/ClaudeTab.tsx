@@ -10,11 +10,17 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { ClaudeSuggestion, Season, StoreScope, SuggestionType } from '@/lib/types';
+import { AuthenticatedSeasonalUser, canPerform } from '@/lib/permissions';
+
+function buildDefaultPrompt(season: Season, storeScope: StoreScope): string {
+  return `Review ${storeScope} ${season.name} ${season.year} using only this website's verified Shopify and Omnisend results in America/Los_Angeles (PT). Recommend send times (AM/PM + 24h), subject lines, and creative improvements; do not claim unverified performance or change any integration automatically.`;
+}
 
 interface ClaudeTabProps {
   season: Season;
   storeScope?: StoreScope;
   suggestions: ClaudeSuggestion[];
+  user: AuthenticatedSeasonalUser;
   onRefreshData: () => Promise<void>;
 }
 
@@ -22,13 +28,16 @@ export default function ClaudeTab({
   season,
   storeScope = 'KSC',
   suggestions,
+  user,
   onRefreshData,
 }: ClaudeTabProps) {
+  const canEditPlan = canPerform(user, 'edit_guardrails');
+  const canApprovePrompts = canPerform(user, 'approve_claude_prompts');
   const [editingPromptId, setEditingPromptId] = useState<string | null>(null);
   const [promptDraft, setPromptDraft] = useState('');
   const [newType, setNewType] = useState<SuggestionType>('send_time');
-  const [newPromptText, setNewPromptText] = useState(
-    "Analyze KSC's historical Shopify + Omnisend results in America/Los_Angeles (PT). Recommend optimal send times (AM/PM + 24h), subject lines, and high-contrast creative layout improvements."
+  const [newPromptText, setNewPromptText] = useState(() =>
+    buildDefaultPrompt(season, storeScope)
   );
   const [newPromptApproved, setNewPromptApproved] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -37,8 +46,14 @@ export default function ClaudeTab({
   const [feedback, setFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
 
   useEffect(() => {
+    setNewPromptText(buildDefaultPrompt(season, storeScope));
+    setNewPromptApproved(false);
+    setFeedback(null);
+  }, [season.id, season.name, season.year, storeScope]);
+
+  useEffect(() => {
     let active = true;
-    fetch(`/api/claude/suggest?seasonId=${encodeURIComponent(season.id)}`)
+    fetch(`/api/claude/suggest?seasonId=${encodeURIComponent(season.id)}&storeScope=${encodeURIComponent(storeScope)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((json) => {
         if (active && json && typeof json.ai_hold_mode === 'boolean') {
@@ -51,7 +66,7 @@ export default function ClaudeTab({
     return () => {
       active = false;
     };
-  }, [season.id]);
+  }, [season.id, storeScope]);
 
   const seasonSuggestions = useMemo(
     () => suggestions.filter((s) => s.season_id === season.id),
@@ -59,6 +74,7 @@ export default function ClaudeTab({
   );
 
   async function handleToggleRoxyApproval(item: ClaudeSuggestion) {
+    if (!canApprovePrompts) return;
     setBusyId(item.id);
     setFeedback(null);
     try {
@@ -67,6 +83,7 @@ export default function ClaudeTab({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: item.id,
+          storeScope,
           prompt_approved_by_roxy: !item.prompt_approved_by_roxy,
         }),
       });
@@ -87,6 +104,7 @@ export default function ClaudeTab({
   }
 
   async function handleSavePrompt(item: ClaudeSuggestion) {
+    if (!canApprovePrompts) return;
     setBusyId(item.id);
     setFeedback(null);
     try {
@@ -95,6 +113,7 @@ export default function ClaudeTab({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: item.id,
+          storeScope,
           system_prompt_text: promptDraft,
           prompt_approved_by_roxy: false,
         }),
@@ -105,7 +124,7 @@ export default function ClaudeTab({
         return;
       }
       setEditingPromptId(null);
-      setFeedback({ text: 'Prompt updated. Roxy approval reset to pending for governance safety.' });
+      setFeedback({ text: 'Prompt updated. Verified approval reset to pending for governance safety.' });
       await onRefreshData();
     } catch (err) {
       setFeedback({
@@ -118,6 +137,7 @@ export default function ClaudeTab({
   }
 
   async function handleToggleAdopted(item: ClaudeSuggestion) {
+    if (!canEditPlan) return;
     setBusyId(item.id);
     setFeedback(null);
     try {
@@ -126,6 +146,7 @@ export default function ClaudeTab({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: item.id,
+          storeScope,
           adopted: !item.adopted,
         }),
       });
@@ -146,6 +167,7 @@ export default function ClaudeTab({
   }
 
   async function handleUpdateActualResult(item: ClaudeSuggestion, resultText: string) {
+    if (!canEditPlan) return;
     setBusyId(item.id);
     try {
       const res = await fetch('/api/claude/suggest', {
@@ -153,6 +175,7 @@ export default function ClaudeTab({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: item.id,
+          storeScope,
           next_year_actual_result: resultText,
         }),
       });
@@ -165,6 +188,10 @@ export default function ClaudeTab({
   }
 
   async function handleGenerateClaude() {
+    if (!newPromptApproved || !canApprovePrompts) {
+      setFeedback({ text: 'Fresh verified prompt approval and approve_claude_prompts permission are required.', isError: true });
+      return;
+    }
     setGenerating(true);
     setFeedback(null);
     try {
@@ -181,7 +208,7 @@ export default function ClaudeTab({
       });
       const json = await res.json();
       if (!res.ok) {
-        setFeedback({ text: json.error || 'Blocked by Roxy governance lock.', isError: true });
+        setFeedback({ text: json.error || 'Blocked by prompt-governance lock.', isError: true });
       } else {
         if (typeof json.ai_hold_mode === 'boolean') {
           setAiHoldMode(json.ai_hold_mode);
@@ -215,7 +242,7 @@ export default function ClaudeTab({
                 className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-extrabold"
                 style={{ background: '#FDEEF4', borderColor: '#F3E8EC', color: '#4A3525' }}
               >
-                <Sparkles className="h-3.5 w-3.5" style={{ color: '#F48FB1' }} /> Roxy&apos;s Approval Gate
+                <Sparkles className="h-3.5 w-3.5" style={{ color: '#F48FB1' }} /> Verified Prompt Approval Gate
               </div>
               {aiHoldMode && (
                 <span
@@ -231,7 +258,7 @@ export default function ClaudeTab({
               )}
             </div>
             <p className="mt-2.5 max-w-2xl text-xs font-medium" style={{ color: '#6B625D' }}>
-              Roxy reviews and approves every optimization prompt before recommendations run for{' '}
+              Currently authorized approvers verify every optimization prompt before recommendations run for{' '}
               <strong style={{ color: '#4A3525' }}>
                 {season.name} {season.year} ({storeScope})
               </strong>
@@ -297,10 +324,11 @@ export default function ClaudeTab({
               <input
                 type="checkbox"
                 checked={newPromptApproved}
+                disabled={!canApprovePrompts}
                 onChange={(e) => setNewPromptApproved(e.target.checked)}
                 className="h-4 w-4 rounded accent-[#c94a6a]"
               />
-              <span>Roxy Approved Prompt</span>
+              <span>I approve with my verified identity</span>
             </label>
           </div>
 
@@ -310,7 +338,7 @@ export default function ClaudeTab({
               className="block text-xs font-extrabold"
               style={{ color: 'var(--brown)' }}
             >
-              System Prompt Draft (Editable for Roxy&apos;s Review)
+              System Prompt Draft (Editable for Authorized Review)
             </label>
             <textarea
               id="claude-prompt-draft"
@@ -333,14 +361,14 @@ export default function ClaudeTab({
                   <>
                     <Unlock className="h-3.5 w-3.5 text-[#227547]" />
                     <span className="font-bold text-[#227547]">
-                      Unlocked: Roxy approved this prompt draft
+                      Unlocked: you approved this draft; the server records your identity
                     </span>
                   </>
                 ) : (
                   <>
                     <Lock className="h-3.5 w-3.5 text-[#9b702b]" />
                     <span className="font-bold text-[#9b702b]">
-                      Locked: Check &ldquo;Roxy Approved Prompt&rdquo; to enable Claude
+                      Locked: check verified approval to enable generation
                     </span>
                   </>
                 )}
@@ -349,7 +377,7 @@ export default function ClaudeTab({
               <button
                 type="button"
                 onClick={handleGenerateClaude}
-                disabled={generating}
+                disabled={generating || !newPromptApproved || !canApprovePrompts}
                 className="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold shadow-sm transition disabled:opacity-60"
                 style={{
                   background: newPromptApproved ? '#F48FB1' : '#fff1d4',
@@ -392,13 +420,16 @@ export default function ClaudeTab({
                   >
                     {item.suggestion_type.replace('_', ' ')}
                   </span>
+                  <span className="rounded-full bg-[#eaf7fa] px-2.5 py-0.5 text-[11px] font-extrabold text-[#0284c7]">
+                    {item.generation_mode === 'live' ? 'Live AI Output' : 'Curated / Seed Plan'}
+                  </span>
                   {item.prompt_approved_by_roxy ? (
                     <span className="inline-flex items-center gap-1 rounded-full bg-[#ebfbf3] px-2.5 py-0.5 text-[11px] font-extrabold text-[#227547]">
-                      <CheckCircle2 className="h-3 w-3" /> Roxy Approved Prompt
+                      <CheckCircle2 className="h-3 w-3" /> Approved: {item.prompt_approved_by || 'verified approver'}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 rounded-full bg-[#fff1d4] px-2.5 py-0.5 text-[11px] font-extrabold text-[#4A3525]">
-                      <ShieldAlert className="h-3 w-3" /> Pending Roxy Approval
+                      <ShieldAlert className="h-3 w-3" /> Pending verified approval
                     </span>
                   )}
                 </div>
@@ -407,7 +438,7 @@ export default function ClaudeTab({
                   <button
                     type="button"
                     onClick={() => handleToggleRoxyApproval(item)}
-                    disabled={busyId === item.id}
+                    disabled={busyId === item.id || !canApprovePrompts}
                     className="rounded-xl px-3 py-1.5 text-xs font-extrabold transition disabled:opacity-60"
                     style={{
                       background: item.prompt_approved_by_roxy ? '#FFFFFF' : '#F48FB1',
@@ -415,13 +446,13 @@ export default function ClaudeTab({
                       border: item.prompt_approved_by_roxy ? '1px solid #F3E8EC' : 'none',
                     }}
                   >
-                    {item.prompt_approved_by_roxy ? 'Revoke Roxy Approval' : 'Approve Prompt as Roxy'}
+                    {item.prompt_approved_by_roxy ? 'Revoke verified approval' : 'Approve with my verified identity'}
                   </button>
 
                   <button
                     type="button"
                     onClick={() => handleToggleAdopted(item)}
-                    disabled={busyId === item.id}
+                    disabled={busyId === item.id || !canEditPlan}
                     className="rounded-xl px-3 py-1.5 text-xs font-extrabold transition disabled:opacity-60"
                     style={{
                       background: item.adopted ? '#F48FB1' : 'var(--pink-soft)',
@@ -440,7 +471,7 @@ export default function ClaudeTab({
                     className="text-xs font-extrabold uppercase tracking-wider"
                     style={{ color: 'var(--brown-soft)' }}
                   >
-                    Claude Recommendation
+                    {item.generation_mode === 'live' ? 'Live Claude Recommendation' : 'Curated Planning Recommendation'}
                   </p>
                   <p className="mt-1 text-sm font-bold" style={{ color: 'var(--brown)' }}>
                     {item.suggestion_text}
@@ -472,7 +503,8 @@ export default function ClaudeTab({
                             setEditingPromptId(item.id);
                             setPromptDraft(item.system_prompt_text);
                           }}
-                          className="text-[11px] font-extrabold underline"
+                          disabled={!canApprovePrompts}
+                          className="text-[11px] font-extrabold underline disabled:opacity-50"
                           style={{ color: '#9f3354' }}
                         >
                           Edit Prompt
@@ -492,7 +524,7 @@ export default function ClaudeTab({
                           <button
                             type="button"
                             onClick={() => handleSavePrompt(item)}
-                            disabled={busyId === item.id}
+                            disabled={busyId === item.id || !canApprovePrompts}
                             className="ksc-btn-pink rounded-lg px-3 py-1 text-[11px]"
                           >
                             Save Prompt
@@ -526,6 +558,7 @@ export default function ClaudeTab({
                     </label>
                     <input
                       type="text"
+                      disabled={!canEditPlan}
                       defaultValue={item.next_year_actual_result}
                       onBlur={(e) => {
                         if (e.target.value !== item.next_year_actual_result) {

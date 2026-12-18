@@ -1,14 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifySession, SessionVerificationResult } from './auth';
-import { canAccessTab, canPerform, SeasonalTabId, SeasonalStoreScope } from './permissions';
-
-export function canAccessStoreScope(
-  user: { role?: string; store_scope?: SeasonalStoreScope },
-  requestedScope: SeasonalStoreScope
-): boolean {
-  if (requestedScope === 'ALL') return user.role === 'admin' || user.store_scope === 'ALL';
-  return user.role === 'admin' || user.store_scope === 'ALL' || user.store_scope === requestedScope;
-}
+import {
+  canAccessStoreScope,
+  canAccessTab,
+  canPerform,
+  SeasonalTabId,
+  SeasonalStoreScope,
+} from './permissions';
 
 export async function requireApiAuth(
   req: NextRequest,

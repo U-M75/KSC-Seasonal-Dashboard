@@ -1,3 +1,5 @@
+import type { DashboardPayload, StoreScope } from './types';
+
 /**
  * Seasonal Operations Hub - Unified Authorization & Permission Standard
  * Single Source of Truth for Tab Access, Brand Scopes, and Operational Privileges.
@@ -39,6 +41,26 @@ export const ALL_SEASONAL_TABS: SeasonalTabId[] = [
   'teams',
   'user_access',
 ];
+
+export function isSeasonalRole(value: unknown): value is SeasonalRole {
+  return typeof value === 'string' &&
+    ['admin', 'marketing_lead', 'web_ops', 'viewer'].includes(value);
+}
+
+export function isSeasonalStoreScope(value: unknown): value is SeasonalStoreScope {
+  return typeof value === 'string' && ['ALL', 'KSC', 'Jellyland', 'TKC'].includes(value);
+}
+
+export function sanitizeAllowedTabs(
+  value: unknown,
+  role: SeasonalRole
+): SeasonalTabId[] {
+  const fallback = DEFAULT_ROLE_TABS[role] || DEFAULT_ROLE_TABS.viewer;
+  const source = Array.isArray(value) ? value : fallback;
+  return Array.from(new Set(source.filter((tab): tab is SeasonalTabId =>
+    typeof tab === 'string' && ALL_SEASONAL_TABS.includes(tab as SeasonalTabId)
+  )));
+}
 
 export const DEFAULT_ROLE_TABS: Record<SeasonalRole, SeasonalTabId[]> = {
   admin: ['past', 'forward', 'claude', 'teams', 'user_access'],
@@ -122,9 +144,10 @@ export function normalizePermissions(
 
   const rawPerms: Record<string, boolean> = isUserObj
     ? {
-        ...((userOrPermissions as { permissions_json?: Record<string, boolean> }).permissions_json ||
-          (userOrPermissions as { permissions?: Record<string, boolean> }).permissions ||
-          {}),
+        ...((userOrPermissions as { permissions_json?: Record<string, boolean> }).permissions_json || {}),
+        // A verified session's normalized permissions take precedence over its
+        // optional raw JSON copy; explicit false values must never be lost.
+        ...((userOrPermissions as { permissions?: Record<string, boolean> }).permissions || {}),
       }
     : { ...(userOrPermissions as Record<string, boolean>) };
 
@@ -169,14 +192,7 @@ export function canPerform(
 
   const normalized = normalizePermissions(user);
 
-  if (user.role === 'admin') {
-    const raw = (user.permissions_json || user.permissions || {}) as Record<string, boolean>;
-    const aliases = PERMISSION_ALIASES[canonical] || [canonical];
-    const explicitlyDisabled = aliases.some((a) => raw[a] === false);
-    if (explicitlyDisabled) return false;
-    return true;
-  }
-
+  // Roles supply defaults only. Unknown permissions and explicit denials fail closed.
   return Boolean(normalized[canonical]);
 }
 
@@ -187,26 +203,166 @@ export function canAccessTab(
   if (!user || !tabId) return false;
   const normalizedTab = String(tabId).trim().toLowerCase() as SeasonalTabId;
 
-  if (normalizedTab === 'user_access') {
-    return canPerform(user, 'manage_user_access');
-  }
+  if (!ALL_SEASONAL_TABS.includes(normalizedTab)) return false;
+  const allowedTabs = Array.isArray(user.allowed_tabs)
+    ? user.allowed_tabs
+    : DEFAULT_ROLE_TABS[user.role || 'viewer'] || DEFAULT_ROLE_TABS.viewer;
+  if (!allowedTabs.includes(normalizedTab)) return false;
 
-  if (user.role === 'admin') {
-    if (Array.isArray(user.allowed_tabs) && user.allowed_tabs.length > 0) {
-      return user.allowed_tabs.includes(normalizedTab);
-    }
-    return true;
-  }
-
-  const allowedTabs =
-    Array.isArray(user.allowed_tabs) && user.allowed_tabs.length > 0
-      ? user.allowed_tabs
-      : DEFAULT_ROLE_TABS[user.role || 'viewer'] || DEFAULT_ROLE_TABS.viewer;
-
-  return allowedTabs.includes(normalizedTab);
+  return normalizedTab === 'user_access'
+    ? canPerform(user, 'manage_user_access')
+    : true;
 }
 
 export function hasUserAccessPrivilege(user: PermissionSubject | null | undefined): boolean {
   if (!user) return false;
-  return canPerform(user, 'manage_user_access');
+  return canPerform(user, 'manage_user_access') && canAccessTab(user, 'user_access');
+}
+
+export interface UserAccessPolicyInput {
+  role?: SeasonalRole;
+  allowed_tabs?: SeasonalTabId[];
+  permissions?: Record<string, boolean>;
+  permissions_json?: Record<string, boolean>;
+}
+
+export interface ResolvedUserAccessPolicy {
+  role: SeasonalRole;
+  allowed_tabs: SeasonalTabId[];
+  permissions_json: SeasonalPermissions;
+  roleChanged: boolean;
+}
+
+const CANONICAL_PERMISSION_KEYS = Object.keys(PERMISSION_ALIASES);
+
+/** Return only canonical keys for editors and durable storage. */
+export function canonicalPermissionValues(
+  user: PermissionSubject | null | undefined
+): Record<string, boolean> {
+  const role = user?.role && isSeasonalRole(user.role) ? user.role : 'viewer';
+  const normalized = normalizePermissions(user, role);
+  return Object.fromEntries(
+    CANONICAL_PERMISSION_KEYS.map((key) => [key, normalized[key] === true])
+  );
+}
+
+function permissionLayer(
+  raw: Record<string, boolean>,
+  role: SeasonalRole
+): Record<string, boolean> {
+  const normalized = normalizePermissions({ role, permissions_json: raw }, role);
+  return Object.fromEntries(
+    CANONICAL_PERMISSION_KEYS.map((key) => [key, normalized[key] === true])
+  );
+}
+
+function hasPermissionInput(raw: Record<string, boolean>, canonical: string): boolean {
+  return (PERMISSION_ALIASES[canonical] || [canonical]).some(
+    (alias) => typeof raw[alias] === 'boolean'
+  );
+}
+
+/** Resolve the exact role/tab/permission state that an app-user save will store. */
+export function resolveUserAccessPolicy(
+  existing: UserAccessPolicyInput | null | undefined,
+  proposed: UserAccessPolicyInput | null | undefined = {}
+): ResolvedUserAccessPolicy {
+  const input = proposed || {};
+  const role = input.role !== undefined ? input.role : existing?.role || 'viewer';
+  if (!isSeasonalRole(role)) throw new Error('Invalid user role.');
+  const roleChanged = Boolean(existing && existing.role !== role);
+  const rawAllowedTabs = input.allowed_tabs !== undefined
+    ? input.allowed_tabs
+    : roleChanged
+    ? DEFAULT_ROLE_TABS[role]
+    : existing?.allowed_tabs;
+  const allowed_tabs = sanitizeAllowedTabs(rawAllowedTabs, role);
+  const existingRaw = {
+    ...(existing?.permissions_json || {}),
+    ...(existing?.permissions || {}),
+  };
+  const inputRaw = {
+    ...(input.permissions_json || {}),
+    ...(input.permissions || {}),
+  };
+  const existingValues = permissionLayer(existingRaw, role);
+  const inputValues = permissionLayer(inputRaw, role);
+  const defaults = DEFAULT_ROLE_PERMISSIONS[role];
+  const canonical = Object.fromEntries(
+    CANONICAL_PERMISSION_KEYS.map((key) => {
+      // A newly supplied permission field replaces its previous value, including
+      // stale aliases. Within either layer, normalizePermissions still gives an
+      // explicit false precedence over a conflicting true (fail closed).
+      const value = hasPermissionInput(inputRaw, key)
+        ? inputValues[key]
+        : !roleChanged && hasPermissionInput(existingRaw, key)
+        ? existingValues[key]
+        : defaults[key] === true;
+      return [key, value === true];
+    })
+  ) as SeasonalPermissions;
+  return { role, allowed_tabs, permissions_json: canonical, roleChanged };
+}
+
+/**
+ * OTP is required both when changing an existing privileged/admin account and
+ * when a save would create that privilege. Evaluating the resolved after-state
+ * closes alias and two-step (permission first, tab later) escalation paths.
+ */
+export function requiresUserAccessElevation(
+  existing: UserAccessPolicyInput | null | undefined,
+  proposed: UserAccessPolicyInput | null | undefined = {}
+): boolean {
+  const next = resolveUserAccessPolicy(existing, proposed);
+  return Boolean(
+    existing?.role === 'admin' ||
+    hasUserAccessPrivilege(existing) ||
+    next.role === 'admin' ||
+    hasUserAccessPrivilege({
+      role: next.role,
+      allowed_tabs: next.allowed_tabs,
+      permissions: next.permissions_json,
+      permissions_json: next.permissions_json,
+    })
+  );
+}
+
+export function getAccessibleWebsiteScopes(
+  user: { store_scope?: SeasonalStoreScope } | null | undefined
+): StoreScope[] {
+  if (user?.store_scope === 'ALL') return ['KSC', 'Jellyland', 'TKC'];
+  if (
+    user?.store_scope === 'KSC' ||
+    user?.store_scope === 'Jellyland' ||
+    user?.store_scope === 'TKC'
+  ) {
+    return [user.store_scope];
+  }
+  return [];
+}
+
+/** Apply tab authorization to the shared dashboard payload, not only to buttons. */
+export function filterDashboardPayloadByTabs(
+  payload: DashboardPayload,
+  allowedTabs: SeasonalTabId[]
+): DashboardPayload {
+  const tabs = new Set(allowedTabs);
+  return {
+    ...payload,
+    snapshots: tabs.has('past') ? payload.snapshots : [],
+    campaigns: tabs.has('past') ? payload.campaigns : [],
+    assets: tabs.has('forward') ? payload.assets : [],
+    guardrails: tabs.has('forward') ? payload.guardrails : [],
+    discountCodes: tabs.has('forward') ? payload.discountCodes : [],
+    claudeSuggestions: tabs.has('claude') ? payload.claudeSuggestions : [],
+    checklists: tabs.has('teams') ? payload.checklists : [],
+  };
+}
+
+export function canAccessStoreScope(
+  user: { role?: SeasonalRole; store_scope?: SeasonalStoreScope },
+  requestedScope: SeasonalStoreScope
+): boolean {
+  if (requestedScope === 'ALL') return user.store_scope === 'ALL';
+  return user.store_scope === 'ALL' || user.store_scope === requestedScope;
 }

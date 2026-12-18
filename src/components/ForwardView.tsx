@@ -24,14 +24,19 @@ import {
   SeasonAssetTask,
   SeasonDiscountCode,
   SeasonGuardrailCheck,
+  StoreScope,
 } from '@/lib/types';
-import { formatCurrency, formatLasVegasDateKey, formatLasVegasDateOnly, formatLasVegasPT, lasVegasLocalToUtcIso, describeEndMismatch } from '@/lib/timezone';
+import { formatCurrency, formatLasVegasDateKey, formatLasVegasDateOnly, formatLasVegasPT, lasVegasLocalToUtcIso, describeEndMismatch, getSeasonWindowEndExclusiveMs } from '@/lib/timezone';
+import { isProposedLunarSeason, PROPOSED_LUNAR_MESSAGE } from '@/lib/season-rules';
+import { AuthenticatedSeasonalUser, canPerform } from '@/lib/permissions';
 
 interface ForwardViewProps {
   season: Season;
   assets: SeasonAssetTask[];
   guardrails: SeasonGuardrailCheck[];
   discountCodes: SeasonDiscountCode[];
+  storeScope: StoreScope;
+  user: AuthenticatedSeasonalUser;
   onRefreshData: () => Promise<void>;
 }
 
@@ -44,15 +49,40 @@ const ASSET_TYPE_LABELS: Record<AssetType, string> = {
   sms_static: 'SMS Static Image',
   social_post: 'Social Post',
   discount_code: 'Discount Code',
+  discount_creation: 'Discount Creation Task',
+  email_marketing: 'Email Marketing Task',
+  reporting: 'Reporting Task',
   collection_setup: 'Collection Setup',
 };
+
+const TASK_TYPE_OWNERS: Partial<Record<AssetType, string>> = {
+  email: 'Email Marketing',
+  email_marketing: 'Email Marketing',
+  reporting: 'Reporting Team',
+  discount_code: 'Ecommerce Team',
+  discount_creation: 'Ecommerce Team',
+};
+
+function toPtDateTimeLocal(value: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(value));
+  const get = (type: string) => parts.find((part) => part.type === type)?.value || '';
+  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`;
+}
 
 const GUARDRAIL_LABELS: Record<string, string> = {
   discount_end_time: 'Discount End-Time Sync (PT)',
   discount_exclusions: 'Discount Exclusions & $59+ Rule',
   sms_credit_balance: 'SMS Credit Balance & Country Gate',
   mobile_banner_wiring: 'Mobile Banner Theme Wiring',
-  sku_active_not_draft: 'Seasonal SKUs Active (Zero Draft)',
+  sku_active_not_draft: 'Year-round Active SKU Plan Verification',
   collection_sort_order: 'Collection Sort & Shortcuts',
 };
 
@@ -61,21 +91,27 @@ export default function ForwardView({
   assets,
   guardrails,
   discountCodes,
+  storeScope,
+  user,
   onRefreshData,
 }: ForwardViewProps) {
+  const canEditPlan = canPerform(user, 'edit_guardrails');
+  const canApproveAssets = canPerform(user, 'approve_assets');
+  const canSendSlack = canPerform(user, 'send_slack_alerts');
+  const proposedLunar = isProposedLunarSeason(season);
   const [previewAsset, setPreviewAsset] = useState<SeasonAssetTask | null>(null);
   const [uploadTarget, setUploadTarget] = useState<SeasonAssetTask | null>(null);
   const [uploadDesktopUrl, setUploadDesktopUrl] = useState('');
   const [uploadMobileUrl, setUploadMobileUrl] = useState('');
-  const [uploadMobileVerified, setUploadMobileVerified] = useState(true);
+  const [uploadMobileVerified, setUploadMobileVerified] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
 
   // Add asset form
   const [newAssetType, setNewAssetType] = useState<AssetType>('desktop_banner');
   const [newTitle, setNewTitle] = useState('');
   const [newOwner, setNewOwner] = useState('Design Team');
-  const [newGoLiveLocal, setNewGoLiveLocal] = useState('2026-12-10T00:00');
-  const [newTakedownLocal, setNewTakedownLocal] = useState('2026-12-25T23:59');
+  const [newGoLiveLocal, setNewGoLiveLocal] = useState(() => toPtDateTimeLocal(season.start_at_pt));
+  const [newTakedownLocal, setNewTakedownLocal] = useState(() => toPtDateTimeLocal(season.end_at_pt));
   const [newCopy, setNewCopy] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -164,22 +200,35 @@ export default function ForwardView({
   }
 
   async function submitAssetUpload() {
+    if (!canEditPlan) {
+      setUploadError('Your account has read-only planning access.');
+      return;
+    }
     if (!uploadTarget || isSubmitting) return;
-    setBusyId(uploadTarget.id);
-    setIsSubmitting(true);
     setUploadError(null);
     setNotice(null);
+    if (!uploadMobileUrl.trim() && !uploadTarget.mobile_asset_file_url) {
+      setUploadError('Choose mobile artwork before uploading.');
+      return;
+    }
+    if (!uploadMobileVerified) {
+      setUploadError('Confirm the fresh mobile-readable attestation before saving this version.');
+      return;
+    }
+    setBusyId(uploadTarget.id);
+    setIsSubmitting(true);
     try {
       const res = await fetch('/api/assets', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: uploadTarget.id,
+          storeScope,
           action: 'upload',
           asset_file_url:
-            uploadDesktopUrl || uploadTarget.asset_file_url || '/campaigns/pf-2026-email-sat.svg',
+            uploadDesktopUrl || uploadTarget.asset_file_url,
           mobile_asset_file_url:
-            uploadMobileUrl || uploadTarget.mobile_asset_file_url || '/campaigns/pf-2026-sms.svg',
+            uploadMobileUrl || uploadTarget.mobile_asset_file_url,
           mobile_verified: uploadMobileVerified,
           version: (uploadTarget.version || 1) + 1,
         }),
@@ -190,7 +239,7 @@ export default function ForwardView({
         return;
       }
       setNotice({
-        text: `Uploaded new artwork version for "${uploadTarget.title}". Ready for Roxy's Mockup Review.`,
+        text: `Uploaded new artwork version for "${uploadTarget.title}". Ready for artwork review.`,
       });
       setUploadTarget(null);
       await onRefreshData();
@@ -206,6 +255,17 @@ export default function ForwardView({
     asset: SeasonAssetTask,
     action: 'approve' | 'request_changes' | 'verify_live'
   ) {
+    if (!(action === 'verify_live' ? canEditPlan : canApproveAssets)) {
+      setNotice({ text: 'Your account does not have permission for this artwork action.', isError: true });
+      return;
+    }
+    if (proposedLunar && (action === 'approve' || action === 'verify_live')) {
+      setNotice({ text: PROPOSED_LUNAR_MESSAGE, isError: true });
+      return;
+    }
+    if (action === 'verify_live' && !window.confirm(
+      `Attest that you personally checked "${asset.title}" v${asset.version || 1} LIVE in incognito desktop and mobile views, with no cutoff or code visibility issue?`
+    )) return;
     setBusyId(asset.id);
     setNotice(null);
     try {
@@ -214,9 +274,9 @@ export default function ForwardView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: asset.id,
+          storeScope,
           action,
-          approved_by: 'Roxy',
-          live_verified_by: 'Roxy (Incognito + Mobile)',
+          live_attestation: action === 'verify_live' ? 'confirmed-incognito-desktop-mobile' : undefined,
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -227,29 +287,36 @@ export default function ForwardView({
       if (previewAsset?.id === asset.id && json.asset) {
         setPreviewAsset(json.asset);
       }
-      await fetch('/api/slack/notify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          eventType: action,
-          title: `${season.name} ${season.year} — ${asset.title}`,
-          actor: 'Roxy',
-          details:
-            action === 'verify_live'
-              ? `Confirmed LIVE on incognito desktop & mobile for go-live ${formatLasVegasPT(asset.go_live_at_pt)}`
-              : action === 'approve'
-              ? `Artwork v${asset.version || 1} approved in-app (mobile verified: ${asset.mobile_verified ? 'Yes' : 'No'})`
-              : `Changes requested on v${asset.version || 1}`,
-        }),
-      });
-      setNotice({
-        text:
-          action === 'verify_live'
-            ? `Live-site incognito & mobile verification recorded for "${asset.title}" (+ Slack log).`
-            : action === 'approve'
-            ? `"${asset.title}" approved by Roxy and logged.`
-            : `Changes requested on "${asset.title}".`,
-      });
+      let slackStatus = canSendSlack
+        ? 'Slack notification was not sent; the asset update was saved.'
+        : 'Slack notification skipped because this account lacks send_slack_alerts; the asset update was saved.';
+      if (canSendSlack) {
+        try {
+          const slackRes = await fetch('/api/slack/notify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              eventType: action,
+              seasonId: season.id,
+              assetId: asset.id,
+              storeScope,
+            }),
+          });
+          const slackJson = await slackRes.json().catch(() => ({}));
+          slackStatus = slackRes.ok
+            ? 'Slack notification sent.'
+            : `Slack notification failed${slackJson.error ? `: ${String(slackJson.error).slice(0, 240)}` : ''}; the asset update was saved.`;
+        } catch {
+          slackStatus = 'Slack notification could not be reached; the asset update was saved.';
+        }
+      }
+      const actionMessage =
+        action === 'verify_live'
+          ? `Manual live-verification attestation recorded for "${asset.title}".`
+          : action === 'approve'
+          ? `Artwork approval recorded for "${asset.title}" by the signed-in session user.`
+          : `Changes requested on "${asset.title}".`;
+      setNotice({ text: `${actionMessage} ${slackStatus}` });
       await onRefreshData();
     } catch (err) {
       setNotice({
@@ -263,6 +330,10 @@ export default function ForwardView({
 
   async function handleCreateAsset(e: React.FormEvent) {
     e.preventDefault();
+    if (!canEditPlan) {
+      setCreateError('Your account has read-only planning access.');
+      return;
+    }
     if (isSubmitting) return;
     setCreateError(null);
 
@@ -272,8 +343,15 @@ export default function ForwardView({
       return;
     }
 
-    const goLiveIso = lasVegasLocalToUtcIso(newGoLiveLocal);
-    const takedownIso = lasVegasLocalToUtcIso(newTakedownLocal);
+    let goLiveIso: string;
+    let takedownIso: string;
+    try {
+      goLiveIso = lasVegasLocalToUtcIso(newGoLiveLocal);
+      takedownIso = lasVegasLocalToUtcIso(newTakedownLocal);
+    } catch (error) {
+      setCreateError(error instanceof Error ? error.message : 'Invalid season date/time.');
+      return;
+    }
     if (new Date(takedownIso).getTime() < new Date(goLiveIso).getTime()) {
       setCreateError('Takedown timestamp must be on or after the Go Live timestamp (Las Vegas PT).');
       return;
@@ -287,6 +365,7 @@ export default function ForwardView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           season_id: season.id,
+          storeScope,
           asset_type: newAssetType,
           title: trimmedTitle,
           owner_name: newOwner.trim() || 'Design Team',
@@ -298,29 +377,33 @@ export default function ForwardView({
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setCreateError(json.error || 'Could not create asset task.');
+        setCreateError(json.error || 'Could not create season task.');
         return;
       }
       setShowAddModal(false);
       setNewTitle('');
       setNewCopy('');
-      setNotice({ text: 'Added new asset task to Single Source of Truth planner.' });
+      setNotice({ text: 'Added new task to the Single Source of Truth planner.' });
       await onRefreshData();
     } catch (err) {
-      setCreateError(err instanceof Error ? err.message : 'Failed to create asset task.');
+      setCreateError(err instanceof Error ? err.message : 'Failed to create season task.');
     } finally {
       setIsSubmitting(false);
     }
   }
 
   async function runGuardrailAudit() {
+    if (!canEditPlan || proposedLunar) {
+      setNotice({ text: proposedLunar ? PROPOSED_LUNAR_MESSAGE : 'Your account has read-only planning access.', isError: true });
+      return;
+    }
     setAuditing(true);
     setNotice(null);
     try {
       const res = await fetch('/api/guardrails', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ seasonId: season.id }),
+        body: JSON.stringify({ seasonId: season.id, storeScope }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -328,7 +411,7 @@ export default function ForwardView({
         return;
       }
       setNotice({
-        text: 'Automated Guardrail Audit completed against current season timestamps & codes.',
+        text: 'Saved-record guardrail audit completed. No external Shopify or Omnisend live verification was performed.',
       });
       await onRefreshData();
     } catch (err) {
@@ -339,6 +422,19 @@ export default function ForwardView({
     } finally {
       setAuditing(false);
     }
+  }
+
+  if (getSeasonWindowEndExclusiveMs(season.end_at_pt) <= Date.now()) {
+    return (
+      <section className="ksc-panel p-5" role="status">
+        <h2 className="m-0 text-base font-extrabold" style={{ color: 'var(--brown)' }}>
+          {season.name} {season.year} has ended
+        </h2>
+        <p className="mb-0 mt-1.5 text-xs" style={{ color: 'var(--brown-soft)' }}>
+          Expired seasons are hidden from Forward View. Open Past View to review its historical tasks, sales and live email archive.
+        </p>
+      </section>
+    );
   }
 
   function statusPill(status: SeasonAssetTask['approval_status']) {
@@ -352,7 +448,7 @@ export default function ForwardView({
       case 'uploaded':
         return (
           <span className="inline-flex items-center gap-1 rounded-full bg-[#ebf6fd] px-2.5 py-0.5 text-[11px] font-extrabold text-[#2b6cb0]">
-            <Eye className="h-3 w-3" /> Uploaded (Needs Roxy Review)
+            <Eye className="h-3 w-3" /> Ready for Review
           </span>
         );
       case 'changes_requested':
@@ -364,7 +460,7 @@ export default function ForwardView({
       default:
         return (
           <span className="inline-flex items-center gap-1 rounded-full bg-[#fff1d4] px-2.5 py-0.5 text-[11px] font-extrabold text-[#9b702b]">
-            <Clock className="h-3 w-3" /> Pending Upload
+            <Clock className="h-3 w-3" /> Pending
           </span>
         );
     }
@@ -372,6 +468,11 @@ export default function ForwardView({
 
   return (
     <div className="space-y-5">
+      {proposedLunar && (
+        <div role="alert" className="rounded-xl border border-[#ead59a] bg-[#fff8e6] px-4 py-3 text-xs font-bold leading-relaxed text-[#805c20]">
+          PROPOSED / UNCONFIRMED — {PROPOSED_LUNAR_MESSAGE} Manual planning and SKU confirmation tasks remain available.
+        </div>
+      )}
       {/* Clean Season Window Header */}
       <div className="ksc-panel flex flex-wrap items-center justify-between gap-4 px-5 py-4">
         <div className="min-w-0 flex-1 space-y-1">
@@ -438,21 +539,22 @@ export default function ForwardView({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-black" style={{ color: 'var(--brown)' }}>
-                Date-Grouped Asset &amp; Launch Schedule ({seasonAssets.length} items)
+                Date-Grouped Task &amp; Launch Schedule ({seasonAssets.length} items)
               </h3>
               <p className="text-xs font-semibold" style={{ color: 'var(--brown-soft)' }}>
-                Upload artwork, verify Desktop + Mobile mockups, approve in-app as Roxy, and log post-go-live checks.
+                Create asset, email marketing, reporting and discount tasks; assign owners, approve and log launch checks.
               </p>
             </div>
             <button
               type="button"
+              disabled={!canEditPlan}
               onClick={() => {
                 setCreateError(null);
                 setShowAddModal(true);
               }}
               className="ksc-btn-pink inline-flex items-center gap-1.5 text-xs"
             >
-              <Plus className="h-4 w-4" /> Add Asset Task
+              <Plus className="h-4 w-4" /> Add Task
             </button>
           </div>
 
@@ -461,7 +563,7 @@ export default function ForwardView({
               className="rounded-2xl border border-dashed bg-white p-10 text-center text-xs font-semibold"
               style={{ borderColor: '#f0cbd7', color: 'var(--brown-soft)' }}
             >
-              No assets scheduled yet for {season.name} {season.year}. Click &ldquo;Add Asset Task&rdquo; to build the launch timeline.
+              No tasks scheduled yet for {season.name} {season.year}. Click &ldquo;Add Task&rdquo; to build the launch timeline.
             </div>
           ) : (
             groupedByDate.map(([dateKey, group]) => (
@@ -480,7 +582,7 @@ export default function ForwardView({
                     className="rounded-full px-2.5 py-0.5 text-[11px] font-extrabold"
                     style={{ background: 'var(--pink-soft)', color: '#9f3354' }}
                   >
-                    {group.items.length} asset{group.items.length === 1 ? '' : 's'} needed
+                    {group.items.length} task{group.items.length === 1 ? '' : 's'}
                   </span>
                 </div>
 
@@ -499,7 +601,7 @@ export default function ForwardView({
                         title="Open Desktop + Mobile Mockup Preview"
                       >
                         <img
-                          src={asset.asset_file_url || '/campaigns/pf-2026-email-sat.svg'}
+                          src={asset.asset_file_url || '/campaigns/placeholder-task.svg'}
                           alt={asset.title}
                           className="h-full w-full object-cover transition group-hover:scale-105"
                         />
@@ -563,7 +665,7 @@ export default function ForwardView({
                                 Approved by {asset.approved_by} (v{asset.version || 1})
                               </span>
                             ) : (
-                              <span>Awaiting Roxy approval</span>
+                              <span>Awaiting verified artwork approval</span>
                             )}
                           </div>
                         </div>
@@ -571,7 +673,7 @@ export default function ForwardView({
                         {asset.live_verified_by && (
                           <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#ebfbf3] px-2.5 py-1 text-[11px] font-bold text-[#227547]">
                             <ShieldCheck className="h-3.5 w-3.5" />
-                            Live Verified by {asset.live_verified_by} •{' '}
+                            Live Verified by {asset.live_verified_by} • v{asset.live_verified_version || asset.version || 1} •{' '}
                             {formatLasVegasPT(asset.live_verified_at)}
                           </div>
                         )}
@@ -579,12 +681,14 @@ export default function ForwardView({
                         <div className="flex flex-wrap items-center gap-2 pt-1.5">
                           <button
                             type="button"
+                            disabled={!canEditPlan}
                             onClick={() => {
                               setUploadError(null);
                               setUploadTarget(asset);
                               setUploadDesktopUrl(asset.asset_file_url || '');
                               setUploadMobileUrl(asset.mobile_asset_file_url || '');
-                              setUploadMobileVerified(asset.mobile_verified);
+                              // Every new version requires a fresh mobile-readable attestation.
+                              setUploadMobileVerified(false);
                             }}
                             className="inline-flex items-center gap-1 rounded-lg border bg-white px-2.5 py-1 text-[11px] font-extrabold transition hover:bg-[#fff0f4]"
                             style={{ borderColor: 'var(--line)', color: 'var(--brown)' }}
@@ -605,17 +709,19 @@ export default function ForwardView({
                             <button
                               type="button"
                               onClick={() => handleApprovalAction(asset, 'approve')}
-                              disabled={busyId === asset.id}
+                              disabled={busyId === asset.id || !canApproveAssets || proposedLunar || !asset.asset_file_url || !asset.mobile_asset_file_url || !asset.mobile_verified}
+                              title={!asset.mobile_verified ? 'Fresh mobile-readable attestation required' : !asset.mobile_asset_file_url ? 'Mobile artwork required' : undefined}
                               className="inline-flex items-center gap-1 rounded-lg bg-[#F48FB1] px-2.5 py-1 text-[11px] font-extrabold text-white transition hover:bg-[#EC709B] disabled:opacity-60"
                             >
-                              <CheckCircle2 className="h-3 w-3" /> Approve (Roxy)
+                              <CheckCircle2 className="h-3 w-3" /> Approve Artwork
                             </button>
                           )}
 
                           <button
                             type="button"
                             onClick={() => handleApprovalAction(asset, 'verify_live')}
-                            disabled={busyId === asset.id}
+                            disabled={busyId === asset.id || !canEditPlan || proposedLunar || !asset.asset_file_url || !asset.mobile_asset_file_url || !asset.mobile_verified || asset.approval_status !== 'approved'}
+                            title={asset.approval_status !== 'approved' ? 'Approve artwork before live verification' : !asset.mobile_verified ? 'Mobile attestation required' : undefined}
                             className="inline-flex items-center gap-1 rounded-lg border border-[#BAE6FD] bg-[#EAF7FA] px-2.5 py-1 text-[11px] font-extrabold text-[#0284C7] transition hover:bg-[#38BDF8] hover:text-white disabled:opacity-60"
                           >
                             <ShieldCheck className="h-3 w-3" />{' '}
@@ -645,13 +751,13 @@ export default function ForwardView({
                   Automated Launch Guardrails
                 </h3>
                 <p className="text-[11px] font-semibold" style={{ color: 'var(--brown-soft)' }}>
-                  Prevents Pink Friday 2026 failures
+                  Current-season launch safeguards
                 </p>
               </div>
               <button
                 type="button"
                 onClick={runGuardrailAudit}
-                disabled={auditing}
+                disabled={auditing || !canEditPlan || proposedLunar}
                 className="ksc-btn-primary inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px]"
               >
                 <RefreshCw className={`h-3 w-3 ${auditing ? 'animate-spin' : ''}`} />
@@ -1055,7 +1161,7 @@ export default function ForwardView({
                     <span>CART (2)</span>
                   </div>
                   <img
-                    src={previewAsset.asset_file_url || '/campaigns/pf-2026-email-sat.svg'}
+                    src={previewAsset.asset_file_url || '/campaigns/placeholder-task.svg'}
                     alt="Desktop mockup"
                     className="h-64 w-full object-cover"
                   />
@@ -1093,7 +1199,7 @@ export default function ForwardView({
                     src={
                       previewAsset.mobile_asset_file_url ||
                       previewAsset.asset_file_url ||
-                      '/campaigns/pf-2026-sms.svg'
+                      previewAsset.mobile_asset_file_url || '/campaigns/placeholder-task.svg'
                     }
                     alt="Mobile mockup"
                     className="h-64 w-full object-cover"
@@ -1134,7 +1240,7 @@ export default function ForwardView({
                 <button
                   type="button"
                   onClick={() => handleApprovalAction(previewAsset, 'request_changes')}
-                  disabled={busyId === previewAsset.id}
+                  disabled={busyId === previewAsset.id || !canApproveAssets}
                   className="rounded-xl border border-[#F2B8C6] bg-white px-4 py-2 text-xs font-extrabold text-[#4A3525] transition hover:bg-[#FDEEF4] disabled:opacity-60"
                 >
                   Request Changes
@@ -1142,15 +1248,15 @@ export default function ForwardView({
                 <button
                   type="button"
                   onClick={() => handleApprovalAction(previewAsset, 'approve')}
-                  disabled={busyId === previewAsset.id}
+                  disabled={busyId === previewAsset.id || !canApproveAssets || proposedLunar || !previewAsset.asset_file_url || !previewAsset.mobile_asset_file_url || !previewAsset.mobile_verified}
                   className="rounded-xl bg-[#F48FB1] px-4 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#EC709B] disabled:opacity-60"
                 >
-                  Approve Artwork as Roxy
+                  Approve Artwork
                 </button>
                 <button
                   type="button"
                   onClick={() => handleApprovalAction(previewAsset, 'verify_live')}
-                  disabled={busyId === previewAsset.id}
+                  disabled={busyId === previewAsset.id || !canEditPlan || proposedLunar || previewAsset.approval_status !== 'approved'}
                   className="rounded-xl bg-[#38BDF8] px-4 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#0284C7] disabled:opacity-60"
                 >
                   Verify Live (Desktop + Mobile)
@@ -1213,13 +1319,13 @@ export default function ForwardView({
                     type="text"
                     value={uploadDesktopUrl}
                     onChange={(e) => setUploadDesktopUrl(e.target.value)}
-                    placeholder="/campaigns/pf-2026-email-sat.svg or https://..."
+                    placeholder="https://… or choose an image below"
                     className="ua-text-input flex-1"
                   />
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/*"
+                    accept=".png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/webp,image/gif"
                     className="hidden"
                     onChange={(e) => handleLocalFileRead(e, setUploadDesktopUrl)}
                   />
@@ -1243,13 +1349,13 @@ export default function ForwardView({
                     type="text"
                     value={uploadMobileUrl}
                     onChange={(e) => setUploadMobileUrl(e.target.value)}
-                    placeholder="/campaigns/pf-2026-sms.svg or https://..."
+                    placeholder="https://… or choose an image below"
                     className="ua-text-input flex-1"
                   />
                   <input
                     ref={mobileFileInputRef}
                     type="file"
-                    accept="image/*"
+                    accept=".png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/webp,image/gif"
                     className="hidden"
                     onChange={(e) => handleLocalFileRead(e, setUploadMobileUrl)}
                   />
@@ -1289,7 +1395,7 @@ export default function ForwardView({
                 <button
                   type="button"
                   onClick={submitAssetUpload}
-                  disabled={isSubmitting || busyId === uploadTarget.id}
+                  disabled={isSubmitting || busyId === uploadTarget.id || !canEditPlan}
                   className="ksc-btn-pink"
                 >
                   {isSubmitting ? 'Saving...' : 'Save Upload & Mark Ready'}
@@ -1300,7 +1406,7 @@ export default function ForwardView({
         </div>
       )}
 
-      {/* Add New Asset Task Modal */}
+      {/* Add New Season Task Modal */}
       {showAddModal && (
         <div
           role="dialog"
@@ -1322,7 +1428,7 @@ export default function ForwardView({
               style={{ borderColor: 'var(--line)' }}
             >
               <h3 id="add-asset-title" className="text-base font-black" style={{ color: 'var(--brown)' }}>
-                Add Season Asset Task ({season.name} {season.year})
+                Add Season Task ({season.name} {season.year})
               </h3>
               <button
                 type="button"
@@ -1347,12 +1453,16 @@ export default function ForwardView({
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div>
                 <label htmlFor="new-asset-type" className="block font-extrabold" style={{ color: 'var(--brown)' }}>
-                  Asset Type
+                  Task Category
                 </label>
                 <select
                   id="new-asset-type"
                   value={newAssetType}
-                  onChange={(e) => setNewAssetType(e.target.value as AssetType)}
+                  onChange={(e) => {
+                    const nextType = e.target.value as AssetType;
+                    setNewAssetType(nextType);
+                    setNewOwner(TASK_TYPE_OWNERS[nextType] || 'Design Team');
+                  }}
                   className="ua-text-input mt-1"
                 >
                   {Object.entries(ASSET_TYPE_LABELS).map(([k, v]) => (
@@ -1453,10 +1563,10 @@ export default function ForwardView({
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || !canEditPlan}
                 className="ksc-btn-pink"
               >
-                {isSubmitting ? 'Creating...' : 'Create Asset Task'}
+                {isSubmitting ? 'Creating...' : 'Create Task'}
               </button>
             </div>
           </form>
