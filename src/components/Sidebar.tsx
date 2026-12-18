@@ -7,7 +7,6 @@ import {
   SeasonalTabId,
 } from '@/lib/permissions';
 import { formatLasVegasDateOnly, formatLasVegasTimeBoth } from '@/lib/timezone';
-import { DashboardPayload, IntegrationEnvironmentStatus, StoreScope } from '@/lib/types';
 
 export interface SidebarSection {
   category: string;
@@ -22,7 +21,7 @@ export interface SidebarSection {
 export const SIDEBAR_SECTIONS: SidebarSection[] = [
   {
     category: 'OPS OVERVIEW',
-    items: [{ id: 'past', icon: '📈', label: 'Past View — Archive' }],
+    items: [{ id: 'past', icon: '📈', label: 'Past View (2018–2026)' }],
   },
   {
     category: 'PLANNING & CAMPAIGNS',
@@ -47,10 +46,6 @@ interface SidebarProps {
   onLogout: () => void;
   onOpenProfile?: () => void;
   user: AuthenticatedSeasonalUser | null;
-  storeScope: StoreScope;
-  dataSource: DashboardPayload['source'] | null;
-  hasLiveIntegrationData: boolean;
-  integrations: IntegrationEnvironmentStatus[];
 }
 
 export default function Sidebar({
@@ -59,10 +54,6 @@ export default function Sidebar({
   onLogout,
   onOpenProfile,
   user,
-  storeScope,
-  dataSource,
-  hasLiveIntegrationData,
-  integrations,
 }: SidebarProps) {
   const [lvTime, setLvTime] = useState('');
   const [lvDate, setLvDate] = useState('');
@@ -95,26 +86,6 @@ export default function Sidebar({
   const activeItem = allItems.find((i) => i.id === activeTab);
   const activeLabel = activeItem?.label || 'Seasonal Operations Hub';
   const activeIcon = activeItem?.icon || '✨';
-  const scopeSuffix = storeScope.toUpperCase();
-  const integrationConfigured = (key: string) =>
-    integrations.find((item) => item.key === key)?.configured === true;
-  const shopifyConfigured =
-    integrationConfigured(`SHOPIFY_STORE_DOMAIN_${scopeSuffix}`) &&
-    integrationConfigured(`SHOPIFY_ADMIN_TOKEN_${scopeSuffix}`);
-  const omnisendConfigured = integrationConfigured(`OMNISEND_API_KEY_${scopeSuffix}`);
-  const provenance = !dataSource
-    ? 'LOADING SAVED DATA…'
-    : dataSource === 'local-fallback'
-    ? 'DEMO / LOCAL FALLBACK — NOT LIVE'
-    : hasLiveIntegrationData
-    ? 'SAVED DATA · INCLUDES LIVE SYNC ROWS'
-    : 'SAVED SEED / MANUAL DATA — NOT LIVE VERIFIED';
-  const configLabel = (configured: boolean) =>
-    integrations.length === 0
-      ? 'status unavailable'
-      : configured
-      ? 'server config present'
-      : 'server config missing';
 
   function handleTabClick(tabId: SeasonalTabId) {
     onSelectTab(tabId);
@@ -158,34 +129,6 @@ export default function Sidebar({
         </div>
       ))}
     </nav>
-  );
-
-  const renderWorkspaceStatus = () => (
-    <div
-      className="mt-3 w-full rounded-xl border p-2.5 text-[10.5px]"
-      style={{ background: 'var(--card)', borderColor: 'var(--line)' }}
-      aria-label={`${storeScope} workspace and data provenance`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-extrabold uppercase tracking-[0.06em]" style={{ color: '#8D847E' }}>
-          Website workspace
-        </span>
-        <strong style={{ color: 'var(--brown)' }}>{storeScope}</strong>
-      </div>
-      <p
-        className="mb-1.5 mt-1.5 font-black leading-snug"
-        style={{ color: dataSource === 'local-fallback' ? '#9b702b' : '#27677a' }}
-      >
-        {provenance}
-      </p>
-      <div className="space-y-0.5 font-semibold" style={{ color: 'var(--brown-soft)' }}>
-        <p className="m-0">Shopify: {configLabel(shopifyConfigured)}</p>
-        <p className="m-0">Omnisend: {configLabel(omnisendConfigured)}</p>
-      </div>
-      <p className="mb-0 mt-1.5 text-[9px] leading-tight" style={{ color: '#8D847E' }}>
-        Config presence is not a live connection test. Credentials stay server-only.
-      </p>
-    </div>
   );
 
   const renderClocks = () => (
@@ -234,7 +177,7 @@ export default function Sidebar({
           </div>
           <div className="min-w-0 flex flex-col">
             <strong className="truncate text-xs font-extrabold" style={{ color: '#4A3525' }}>
-              {user.bypassMode ? `${storeScope} Operations Team` : user.name || 'Team Member'}
+              {user.bypassMode ? 'KSC Operations Team' : user.name || 'Team Member'}
             </strong>
             <span className="text-[10.5px] font-bold" style={{ color: '#F48FB1' }}>
               {roleDisplay(user.role)}
@@ -265,7 +208,7 @@ export default function Sidebar({
           )}
         </div>
         <p className="m-0 text-center text-[9.5px] leading-tight" style={{ color: '#A39A94' }}>
-          Seasonal operations for KSC, Jellyland & TKC
+          A proud product of Kawaii Slime Company
         </p>
       </div>
     );
@@ -296,14 +239,14 @@ export default function Sidebar({
           <div className="flex items-center gap-2 whitespace-nowrap">
             <img src="/ksc-logo.png" alt="KSC" className="h-6 w-auto object-contain" />
             <strong className="text-sm font-extrabold" style={{ color: '#4A3525' }}>
-              Seasonal Operations Hub
+              KSC Seasonal Operations Hub
             </strong>
           </div>
 
           <div
             className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-xs font-black text-white shadow-sm"
             style={{ background: '#38BDF8' }}
-            title={user?.name || 'Seasonal operations member'}
+            title={user?.name || 'KSC Member'}
           >
             {user?.avatar ? (
               <img
@@ -364,18 +307,17 @@ export default function Sidebar({
 
         <div className="px-1 pb-2 text-center">
           <strong className="block text-[15px] font-extrabold leading-snug" style={{ color: '#4A3525' }}>
-            Seasonal Operations Hub
+            KSC Seasonal Operations Hub
           </strong>
           <span
             className="mt-0.5 block text-[10.5px] font-bold uppercase tracking-[0.07em]"
             style={{ color: '#7B5438' }}
           >
-            KSC • JELLYLAND • TKC
+            KSC OPERATIONS
           </span>
         </div>
 
         {renderNavList()}
-        {renderWorkspaceStatus()}
         {renderClocks()}
         {renderUserSection()}
       </aside>
@@ -391,19 +333,18 @@ export default function Sidebar({
           <div className="my-3 border-b border-[#F3D6DF]" />
           <div className="px-1 pb-1">
             <strong className="block text-[15px] font-extrabold leading-snug" style={{ color: '#4A3525' }}>
-              Seasonal Operations Hub
+              KSC Seasonal Operations Hub
             </strong>
             <span
               className="mt-0.5 block text-[10.5px] font-bold uppercase tracking-[0.07em]"
               style={{ color: '#7B5438' }}
             >
-              KSC • JELLYLAND • TKC
+              KSC OPERATIONS
             </span>
           </div>
         </div>
 
         {renderNavList()}
-        {renderWorkspaceStatus()}
         {renderClocks()}
         {renderUserSection()}
       </aside>

@@ -5,18 +5,10 @@ import {
   AuthenticatedSeasonalUser,
   canAccessTab,
   canPerform,
-  filterDashboardPayloadByTabs,
-  getAccessibleWebsiteScopes,
   SeasonalTabId,
 } from '@/lib/permissions';
-import {
-  DashboardPayload,
-  IntegrationEnvironmentStatus,
-  SeasonName,
-  SeasonPastSnapshot,
-  StoreScope,
-} from '@/lib/types';
-import { formatLasVegasPT, getSeasonWindowEndExclusiveMs } from '@/lib/timezone';
+import { DashboardPayload, SeasonName, SeasonPastSnapshot, StoreScope } from '@/lib/types';
+import { formatLasVegasPT } from '@/lib/timezone';
 import Sidebar from './Sidebar';
 import LoginScreen from './LoginScreen';
 import PastView from './PastView';
@@ -42,7 +34,6 @@ const SEASON_ORDER: SeasonName[] = [
   'Thanksgiving',
   'Christmas',
   'Winter',
-  'Lunar Year',
   'Fall',
   "Valentine's",
   'Easter',
@@ -52,22 +43,22 @@ const TAB_TITLES: Record<SeasonalTabId, { title: string; subtitle: string }> = {
   past: {
     title: 'Past View — Visual + Analytics Archive',
     subtitle:
-      'Historical Shopify sales and live Omnisend email analytics by website, season and year. Empty archive years use a compact notice.',
+      'Shopify window sales (Fri–Mon EOD for Pink Friday), YoY & Best Year variance, and Omnisend campaign previews.',
   },
   forward: {
     title: 'Forward View & Launch Guardrails',
     subtitle:
-      'Current/upcoming launch plan in Las Vegas PT: assets, email marketing, reporting and discount tasks. Expired seasons stay in Past View.',
+      'Single source of truth in Las Vegas PT (AM/PM + 24h), desktop/mobile mockup approvals & automated checks.',
   },
   claude: {
-    title: 'Claude AI Recommendation Layer',
+    title: 'Claude AI Optimization Layer',
     subtitle:
-      'Optional server-key AI suggestions with Roxy approval and manual result tracking; no autonomous Shopify or Omnisend changes.',
+      'Roxy-governed prompt drafts, AI recommendations, and next-year actuals learning loop.',
   },
   teams: {
     title: 'Inventory, Web & Operations Teams',
     subtitle:
-      'Per-website SKU selection, year-round Active inventory plans, price instructions, comments and team task creation.',
+      'Active-not-Draft SKU readiness, sell-out risk dates, banner go-live timings & Flow tag timers.',
   },
   user_access: {
     title: 'User Roles & Access Control',
@@ -77,9 +68,15 @@ const TAB_TITLES: Record<SeasonalTabId, { title: string; subtitle: string }> = {
 };
 
 function getAllowedScopesForUser(user: AuthenticatedSeasonalUser | null): StoreScope[] {
-  return getAccessibleWebsiteScopes(user);
+  if (!user) return ['KSC'];
+  if (user.store_scope === 'ALL' || user.role === 'admin') {
+    return ['KSC', 'Jellyland', 'TKC'];
+  }
+  if (user.store_scope === 'Jellyland' || user.store_scope === 'TKC') {
+    return [user.store_scope];
+  }
+  return ['KSC'];
 }
-
 
 export default function DashboardShell({ initialAuth, initialBrands }: DashboardShellProps) {
   const [auth, setAuth] = useState<InitialAuthState>(initialAuth);
@@ -98,9 +95,8 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
         ? initialAuth.user.store_scope
         : 'KSC';
     const initData = initialBrands?.[initScope];
-    const ownSeasons = (initData?.seasons || []).filter((s) => s.store_scope === initScope);
-    const pf26 = ownSeasons.find((s) => s.slug === 'pink-friday' && s.year === 2026);
-    return pf26?.id || ownSeasons.find((s) => s.slug === 'pink-friday')?.id || '';
+    const pf26 = initData?.seasons.find((s) => s.slug === 'pink-friday' && s.year === 2026);
+    return pf26?.id || initData?.seasons[0]?.id || '';
   });
   const [activeTab, setActiveTab] = useState<SeasonalTabId>(() => {
     const u = initialAuth.user;
@@ -131,7 +127,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
           (s) =>
             s.season_slug === snap.season_slug &&
             s.year === snap.year &&
-            s.store_scope === scope
+            (s.store_scope || 'KSC') === scope
         );
         if (!exists) mergedSnapshots.unshift(snap);
       }
@@ -166,10 +162,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
           return;
         }
         if (res.ok) {
-          const rawJson = filterDashboardPayloadByTabs(
-            await res.json() as DashboardPayload,
-            auth.user?.allowed_tabs || []
-          );
+          const rawJson: DashboardPayload = await res.json();
           setBrandDataMap((prev) => ({
             ...prev,
             [targetScope]: mergeSyncedSnapshots(rawJson, targetScope),
@@ -179,10 +172,8 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
         // Ignore transient background refresh failures
       }
     },
-    [mergeSyncedSnapshots, auth.user]
+    [mergeSyncedSnapshots]
   );
-
-  const canSyncIntegrations = canPerform(auth.user, 'sync_integrations') && canAccessTab(auth.user, 'past');
 
   // Manual "Refresh" only: pushes fresh Shopify + Omnisend data for ONE store (all its 2026 seasons),
   // then reloads that store. Nothing calls these APIs on page load, login or store switch.
@@ -193,37 +184,28 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
       setPushNote(null);
       setAutoSyncingScopes((prev) => new Set(prev).add(scope));
 
-      const seasonsToSync = (brandDataMap[scope]?.seasons || []).filter(
-        (season) => season.store_scope === scope && season.year === 2026
+      const seasonSlugs = Array.from(
+        new Set(
+          (brandDataMap[scope]?.seasons || [])
+            .filter((season) => season.year === 2026)
+            .map((season) => season.slug)
+        )
       );
+      if (seasonSlugs.length === 0) seasonSlugs.push('pink-friday');
 
       let failures = 0;
       try {
-        if (seasonsToSync.length === 0) {
-          setPushNote(`No 2026 seasons are saved for ${scope}; nothing was synced.`);
-          return;
-        }
-        if (!canSyncIntegrations) {
-          setPushNote('Sync requires the Past tab and sync_integrations permission. No integration call was made.');
-          return;
-        }
-        {
-          for (const season of seasonsToSync) {
-            const body = JSON.stringify({
-              seasonSlug: season.slug,
-              year: season.year,
-              seasonYear: season.year,
-              storeScope: scope,
-              brand: scope,
-            });
+        if (canPerform(auth.user, 'sync_integrations')) {
+          for (const slug of seasonSlugs) {
+            const body = JSON.stringify({ seasonSlug: slug, storeScope: scope, brand: scope });
             const [shopResult, omniResult] = await Promise.allSettled([
-              fetch(`/api/shopify/sync?storeScope=${encodeURIComponent(scope)}&_t=${Date.now()}`, {
+              fetch(`/api/shopify/sync?brand=${encodeURIComponent(scope)}&_t=${Date.now()}`, {
                 method: 'POST',
                 cache: 'no-store',
                 headers: { 'Content-Type': 'application/json' },
                 body,
               }),
-              fetch(`/api/omnisend/sync?storeScope=${encodeURIComponent(scope)}&_t=${Date.now()}`, {
+              fetch(`/api/omnisend/sync?brand=${encodeURIComponent(scope)}&_t=${Date.now()}`, {
                 method: 'POST',
                 cache: 'no-store',
                 headers: { 'Content-Type': 'application/json' },
@@ -261,7 +243,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
         });
       }
     },
-    [brandDataMap, refreshActiveStore, canSyncIntegrations]
+    [auth.user, brandDataMap, refreshActiveStore]
   );
 
   // Preload or refresh ALL allowed stores together in a single parallel request
@@ -287,15 +269,11 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
 
         const json = (await res.json()) as {
           brands?: Record<string, DashboardPayload>;
-          integrations?: IntegrationEnvironmentStatus[];
         };
         const rawBrands = json.brands || {};
         const mergedMap: Record<string, DashboardPayload> = {};
         for (const sc of Object.keys(rawBrands)) {
-          mergedMap[sc] = {
-            ...mergeSyncedSnapshots(rawBrands[sc], sc as StoreScope),
-            integrations: json.integrations || [],
-          };
+          mergedMap[sc] = mergeSyncedSnapshots(rawBrands[sc], sc as StoreScope);
         }
 
         setBrandDataMap(mergedMap);
@@ -311,9 +289,9 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
   // Whenever the store changes (or its data arrives), make sure the selected season belongs to it.
   useEffect(() => {
     const payload = brandDataMap[storeScope];
-    if (!payload) return;
-    const ownSeasons = (payload.seasons || []).filter((s) => s.store_scope === storeScope);
-    const pool = ownSeasons;
+    if (!payload?.seasons?.length) return;
+    const ownSeasons = payload.seasons.filter((s) => (s.store_scope || 'KSC') === storeScope);
+    const pool = ownSeasons.length > 0 ? ownSeasons : payload.seasons;
     const stillValid = pool.some((s) => s.id === selectedSeasonId);
     if (stillValid) return;
     const pick =
@@ -323,8 +301,6 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
     if (pick) {
       setSelectedSeasonName(pick.name);
       setSelectedSeasonId(pick.id);
-    } else {
-      setSelectedSeasonId('');
     }
   }, [storeScope, brandDataMap, selectedSeasonId]);
 
@@ -361,7 +337,8 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
   const matchingSeasons = useMemo(() => {
     const allForName = (data?.seasons || []).filter((s) => s.name === selectedSeasonName);
     const scopeSpecific = allForName.filter((s) => s.store_scope === storeScope);
-    return [...scopeSpecific].sort((a, b) => {
+    const list = scopeSpecific.length > 0 ? scopeSpecific : allForName;
+    return [...list].sort((a, b) => {
       if (selectedSeasonName === 'Pink Friday') {
         if (a.year === 2026) return -1;
         if (b.year === 2026) return 1;
@@ -371,73 +348,16 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
   }, [data?.seasons, selectedSeasonName, storeScope]);
 
   const activeSeason = useMemo(() => {
+    if (!data?.seasons) return null;
     const inMatching = matchingSeasons.find((s) => s.id === selectedSeasonId);
-    return inMatching || matchingSeasons[0] || null;
-  }, [selectedSeasonId, matchingSeasons]);
-
-  // Forward View is for current/upcoming planning only. Past View retains
-  // the complete historical archive, including expired Pink Friday years.
-  const forwardSeason = useMemo(() => {
-    if (!data?.seasons?.length) return null;
-    const now = Date.now();
-    const isLiveOrUpcoming = (season: { end_at_pt: string }) =>
-      getSeasonWindowEndExclusiveMs(season.end_at_pt) > now;
-    if (activeSeason && isLiveOrUpcoming(activeSeason)) return activeSeason;
-    const scoped = data.seasons.filter(
-      (season) => season.store_scope === storeScope && isLiveOrUpcoming(season)
-    );
-    const pool = scoped;
-    return (
-      pool.find(
-        (season) => new Date(season.start_at_pt).getTime() <= now && isLiveOrUpcoming(season)
-      ) ||
-      [...pool].sort(
-        (a, b) => new Date(a.start_at_pt).getTime() - new Date(b.start_at_pt).getTime()
-      )[0] ||
-      null
-    );
-  }, [activeSeason, data?.seasons, storeScope]);
-
-  const displayedSeason = activeTab === 'forward' ? forwardSeason : activeSeason;
-  const displayedSeasonName = displayedSeason?.name || selectedSeasonName;
-  const displayedMatchingSeasons = useMemo(() => {
-    const allForName = (data?.seasons || []).filter(
-      (season) => season.name === displayedSeasonName
-    );
-    const scoped = allForName.filter(
-      (season) => season.store_scope === storeScope
-    );
-    return scoped
-      .filter((season) =>
-        activeTab === 'forward'
-          ? getSeasonWindowEndExclusiveMs(season.end_at_pt) > Date.now()
-          : true
-      )
-      .sort((a, b) => b.year - a.year);
-  }, [activeTab, data?.seasons, displayedSeasonName, storeScope]);
-
-  const visibleSeasonNames = useMemo(
-    () =>
-      SEASON_ORDER.filter((name) => {
-        if (activeTab !== 'forward') return true;
-        return (data?.seasons || []).some(
-          (season) =>
-            season.name === name &&
-            season.store_scope === storeScope &&
-            getSeasonWindowEndExclusiveMs(season.end_at_pt) > Date.now()
-        );
-      }),
-    [activeTab, data?.seasons, storeScope]
-  );
+    return inMatching || matchingSeasons[0] || data.seasons[0] || null;
+  }, [data?.seasons, selectedSeasonId, matchingSeasons]);
 
   function handleSelectSeasonName(name: SeasonName) {
     setSelectedSeasonName(name);
     const allForName = (data?.seasons || []).filter((s) => s.name === name);
     const scopeSpecific = allForName.filter((s) => s.store_scope === storeScope);
-    const scopedPool = scopeSpecific;
-    const pool = activeTab === 'forward'
-      ? scopedPool.filter((s) => getSeasonWindowEndExclusiveMs(s.end_at_pt) > Date.now())
-      : scopedPool;
+    const pool = scopeSpecific.length > 0 ? scopeSpecific : allForName;
     const candidates = [...pool].sort((a, b) => {
       if (name === 'Pink Friday') {
         if (a.year === 2026) return -1;
@@ -445,7 +365,9 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
       }
       return b.year - a.year;
     });
-    setSelectedSeasonId(candidates[0]?.id || '');
+    if (candidates[0]) {
+      setSelectedSeasonId(candidates[0].id);
+    }
   }
 
   const alertsList = useMemo(() => {
@@ -481,9 +403,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
     const campaignAlerts = (data?.campaigns || [])
       .filter(
         (c) =>
-          c.data_source === 'live' &&
-          Boolean(c.metrics_updated_at) &&
-          (c.audience_size ?? 0) > 0 &&
+          c.audience_size > 0 &&
           c.revenue_generated === 0 &&
           new Date(c.sent_at_pt).getTime() <= nowMs
       )
@@ -502,26 +422,10 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
     return <LoginScreen onLoginSuccess={handleLoginSuccess} />;
   }
 
-  const firstAllowedTab = (['past', 'forward', 'claude', 'teams', 'user_access'] as SeasonalTabId[])
-    .find((tab) => canAccessTab(auth.user, tab));
-  if (!firstAllowedTab) {
-    return (
-      <main className="main-content">
-        <section className="ksc-panel p-6" role="alert">
-          <h1 className="text-lg font-extrabold">No dashboard tabs are assigned</h1>
-          <p className="text-sm">Contact a User Access administrator to assign at least one tab.</p>
-        </section>
-      </main>
-    );
-  }
-  const effectiveTab = canAccessTab(auth.user, activeTab) ? activeTab : firstAllowedTab;
+  const effectiveTab = canAccessTab(auth.user, activeTab) ? activeTab : 'past';
   const currentTabMeta = TAB_TITLES[effectiveTab] || TAB_TITLES.past;
   const allowedScopes = getAllowedScopesForUser(auth.user);
   const allStoresLoaded = allowedScopes.every((sc) => Boolean(brandDataMap[sc]));
-  const hasLiveIntegrationData = Boolean(
-    data?.snapshots.some((snapshot) => snapshot.data_source === 'live') ||
-    data?.campaigns.some((campaign) => campaign.data_source === 'live')
-  );
 
   return (
     <div className="app-shell">
@@ -531,10 +435,6 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
         onLogout={handleLogout}
         onOpenProfile={() => setProfileOpen(true)}
         user={auth.user}
-        storeScope={storeScope}
-        dataSource={data?.source || null}
-        hasLiveIntegrationData={hasLiveIntegrationData}
-        integrations={data?.integrations || []}
       />
 
       <main className="main-content">
@@ -548,7 +448,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
               className="block text-[10px] font-extrabold uppercase tracking-[0.08em]"
               style={{ color: '#F48FB1' }}
             >
-              {storeScope} WORKSPACE
+              KSC OPERATIONS
             </span>
             <h1
               className="m-0 text-[22px] font-extrabold leading-tight"
@@ -666,7 +566,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
               <button
                 type="button"
                 onClick={() => void pushStoreData(storeScope)}
-                disabled={autoSyncingScopes.has(storeScope) || !canSyncIntegrations}
+                disabled={autoSyncingScopes.has(storeScope)}
                 className="inline-flex items-center gap-1.5 rounded-[10px] border bg-white px-3.5 py-2 text-xs font-bold shadow-sm transition hover:bg-[#FDEEF4] disabled:opacity-60"
                 style={{ borderColor: '#F3E8EC', color: '#4A3525' }}
               >
@@ -674,7 +574,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
                 <span>{autoSyncingScopes.has(storeScope) ? 'Refreshing...' : `Refresh ${storeScope}`}</span>
               </button>
               <p className="m-0 text-[11px] font-semibold" style={{ color: '#7E6B60' }}>
-                Last snapshot update: {lastPushedAt ? formatLasVegasPT(lastPushedAt) : 'No saved snapshot'}
+                Last pushed: {lastPushedAt ? formatLasVegasPT(lastPushedAt) : 'No data yet'}
               </p>
               {pushNote && (
                 <p className="m-0 text-[11px] font-semibold" style={{ color: '#7E6B60' }}>
@@ -685,31 +585,12 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
           </div>
         </header>
 
-        {data && effectiveTab !== 'user_access' && (
-          <div
-            role="status"
-            className="mb-4 rounded-xl border px-4 py-2.5 text-[11px] font-bold leading-relaxed"
-            style={{
-              background: data.source === 'local-fallback' ? '#fff8e6' : '#eaf7fa',
-              borderColor: data.source === 'local-fallback' ? '#ead59a' : '#bae6fd',
-              color: data.source === 'local-fallback' ? '#805c20' : '#27677a',
-            }}
-          >
-            <strong>{storeScope} · </strong>
-            {data.source === 'local-fallback'
-              ? 'DEMO / LOCAL FALLBACK — NOT LIVE. Metrics, artwork, approvals and verification labels on this screen are demonstration data.'
-              : hasLiveIntegrationData
-              ? 'MIXED SAVED DATA — only rows explicitly marked live came from integration syncs. Seed/manual rows and older verification labels are not independently re-verified.'
-              : 'SAVED SEED / MANUAL DATA — NOT LIVE VERIFIED. Saved metrics, approvals and verification labels are not evidence of a current live connection test.'}
-          </div>
-        )}
-
         {/* Season Switcher Bar */}
         {effectiveTab !== 'user_access' && (
           <div className="ksc-panel mb-5 flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
             <div className="flex flex-wrap items-center gap-2">
-              {visibleSeasonNames.map((name) => {
-                const isSelected = displayedSeasonName === name;
+              {SEASON_ORDER.map((name) => {
+                const isSelected = selectedSeasonName === name;
                 return (
                   <button
                     key={name}
@@ -728,24 +609,21 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
               })}
             </div>
 
-            {displayedMatchingSeasons.length > 1 && (
+            {matchingSeasons.length > 1 && (
               <div className="flex items-center gap-1.5 text-xs">
                 <span className="font-bold" style={{ color: 'var(--brown-soft)' }}>
                   Planner Year:
                 </span>
-                {displayedMatchingSeasons.map((ms) => (
+                {matchingSeasons.map((ms) => (
                   <button
                     key={ms.id}
                     type="button"
-                    onClick={() => {
-                      setSelectedSeasonId(ms.id);
-                      setSelectedSeasonName(ms.name);
-                    }}
+                    onClick={() => setSelectedSeasonId(ms.id)}
                     className="rounded-lg px-2.5 py-1 text-xs font-extrabold transition"
                     style={{
-                      background: displayedSeason?.id === ms.id ? '#F48FB1' : '#FFFFFF',
-                      color: displayedSeason?.id === ms.id ? '#FFFFFF' : '#4A3525',
-                      border: `1px solid ${displayedSeason?.id === ms.id ? '#F48FB1' : '#F3E8EC'}`,
+                      background: activeSeason?.id === ms.id ? '#F48FB1' : '#FFFFFF',
+                      color: activeSeason?.id === ms.id ? '#FFFFFF' : '#4A3525',
+                      border: `1px solid ${activeSeason?.id === ms.id ? '#F48FB1' : '#F3E8EC'}`,
                     }}
                   >
                     {ms.year}
@@ -768,9 +646,9 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
                     : ''}
                 </h2>
                 <p className="m-0 mt-0.5 text-xs font-medium" style={{ color: '#F3E5D8' }}>
-                  {displayedSeason
-                    ? `${displayedSeason.name} ${displayedSeason.year} (${storeScope}) guardrail verification & readiness checks.`
-                    : 'Load saved data or run an authorized exact-season sync to inspect readiness guardrails. Demo data is not live verification.'}
+                  {activeSeason
+                    ? `${activeSeason.name} ${activeSeason.year} (${storeScope}) guardrail verification & readiness checks.`
+                    : 'Connect Supabase or sync Shopify / Omnisend to inspect live seasonal readiness guardrails.'}
                 </p>
               </div>
               <button
@@ -837,7 +715,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
 
         {/* Initial One-Time Loading Skeleton (never shown on instant brand switches once loaded) */}
         {!data && !fetchError && effectiveTab !== 'user_access' ? (
-          <div className="space-y-5" aria-busy="true" aria-label={`Loading ${storeScope} workspace`}>
+          <div className="space-y-5" aria-busy="true" aria-label="Loading KSC, Jellyland & TKC workspaces">
             <div
               role="status"
               className="flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-extrabold"
@@ -848,7 +726,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
               }}
             >
               <span className="inline-block animate-spin">↻</span>
-              <span>Loading {storeScope} workspace...</span>
+              <span>Loading KSC, Jellyland &amp; TKC workspaces...</span>
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {[0, 1, 2, 3].map((idx) => (
@@ -868,60 +746,55 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
           <>
             {effectiveTab === 'past' && activeSeason && data && (
               <PastView
-                key={`${storeScope}-${activeSeason.id}`}
+                key={storeScope}
                 user={auth.user}
                 storeScope={storeScope}
                 isAutoSyncing={autoSyncingScopes.has(storeScope)}
                 seasonSlug={activeSeason.slug}
                 seasonName={activeSeason.name}
-                seasonYear={activeSeason.year}
                 snapshots={data.snapshots}
                 campaigns={data.campaigns}
                 onRefreshData={refreshActiveStore}
               />
             )}
 
-            {effectiveTab === 'forward' && forwardSeason && data && (
+            {effectiveTab === 'forward' && activeSeason && data && (
               <ForwardView
-                key={`${storeScope}-${forwardSeason.id}`}
-                season={forwardSeason}
+                key={storeScope}
+                season={activeSeason}
                 assets={data.assets}
                 guardrails={data.guardrails}
                 discountCodes={data.discountCodes}
-                storeScope={storeScope}
-                user={auth.user}
                 onRefreshData={refreshActiveStore}
               />
             )}
 
             {effectiveTab === 'claude' && activeSeason && data && (
               <ClaudeTab
-                key={`${storeScope}-${activeSeason.id}`}
+                key={storeScope}
                 season={activeSeason}
                 storeScope={storeScope}
                 suggestions={data.claudeSuggestions}
-                user={auth.user}
                 onRefreshData={refreshActiveStore}
               />
             )}
 
             {effectiveTab === 'teams' && activeSeason && data && (
               <TeamsTab
-                key={`${storeScope}-${activeSeason.id}`}
+                key={storeScope}
                 season={activeSeason}
                 checklists={data.checklists}
-                user={auth.user}
                 onRefreshData={refreshActiveStore}
               />
             )}
 
-            {effectiveTab !== 'user_access' && !displayedSeason && data && (
+            {effectiveTab !== 'user_access' && !activeSeason && data && (
               <div className="ksc-panel p-8 text-center">
                 <p className="m-0 text-sm font-extrabold" style={{ color: '#4A3525' }}>
                   No records available
                 </p>
                 <p className="m-0 mt-1 text-xs" style={{ color: '#7E6B60' }}>
-                  No saved records match this website/season. Run the latest migration or an authorized exact-season sync; demo data is never substituted for live results.
+                  Connect Supabase and sync live Shopify / Omnisend data to populate seasonal records.
                 </p>
               </div>
             )}

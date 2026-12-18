@@ -12,15 +12,26 @@ export function getSupabaseConfig() {
 }
 
 export function getSupabaseServerClient(): SupabaseClient | null {
-  const { url, serviceRoleKey } = getSupabaseConfig();
-  // Browser anon keys are never sufficient for these server-only routes. RLS
-  // migration revokes anon/authenticated table access; only service_role may
-  // read/write dashboard and OTP tables after the server checks session/scope.
-  if (!url || !serviceRoleKey) return null;
-  if (!cachedServiceClient) {
-    cachedServiceClient = createClient(url, serviceRoleKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
+  const { url, anonKey, serviceRoleKey } = getSupabaseConfig();
+  if (!url) return null;
+
+  if (serviceRoleKey) {
+    if (!cachedServiceClient) {
+      cachedServiceClient = createClient(url, serviceRoleKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+    }
+    return cachedServiceClient;
   }
-  return cachedServiceClient;
+
+  if (anonKey) {
+    if (!cachedAnonClient) {
+      cachedAnonClient = createClient(url, anonKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+    }
+    return cachedAnonClient;
+  }
+
+  return null;
 }

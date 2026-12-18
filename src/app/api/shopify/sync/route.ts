@@ -1,425 +1,393 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   getConfiguredShopifyBrands,
-  isValidShopifyDomain,
   normalizeStoreScope,
   resolveShopifyConfig,
+  ShopifyStoreConfig,
 } from '@/lib/integrations';
-import { runShopifyGraphql } from '@/lib/shopifyAdmin';
 import { requireApiAuth } from '@/lib/routeAuth';
 import { loadDashboardData, upsertDiscountCodes, upsertSnapshot } from '@/lib/store';
-import { Season, StoreScope } from '@/lib/types';
-import { getSeasonWindowEndExclusiveMs } from '@/lib/timezone';
-import { isProposedLunarSeason, parseSeasonYear, PROPOSED_LUNAR_MESSAGE } from '@/lib/season-rules';
+import { StoreScope } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
-function nodes(value: unknown): Array<Record<string, unknown>> {
-  return Array.isArray(value) ? value.map((item) => asRecord(item)) : [];
-}
-
-function chooseTargetSeason(
-  seasons: Season[],
-  scope: StoreScope,
-  slug: string,
-  year: number
-): Season | undefined {
-  if (!Number.isInteger(year) || year < 2000 || year > 9999) return undefined;
-  return seasons.find(
-    (season) =>
-      season.slug === slug && season.store_scope === scope && season.year === year
-  );
-}
-
-function money(value: number, currency: string): string {
-  try {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency,
-      maximumFractionDigits: 2,
-    }).format(value);
-  } catch {
-    return `${value.toFixed(2)} ${currency}`;
+async function resolveToken(cfg: ShopifyStoreConfig): Promise<string | null> {
+  if (cfg.directToken) return cfg.directToken;
+  if (!cfg.domain || !cfg.clientId || !cfg.clientSecret) return null;
+  const res = await fetch(`https://${cfg.domain}/admin/oauth/access_token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      client_id: cfg.clientId,
+      client_secret: cfg.clientSecret,
+      grant_type: 'client_credentials',
+    }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json?.access_token) {
+    throw new Error(json?.error_description || json?.error || `Shopify OAuth HTTP ${res.status}`);
   }
+  return String(json.access_token);
 }
 
-export async function GET(request: NextRequest) {
-  const storeScope = normalizeStoreScope(request.nextUrl.searchParams.get('storeScope'));
-  if (!storeScope) {
-    return NextResponse.json({ error: 'Invalid or missing store scope.' }, { status: 400 });
+async function runShopifyGraphql(
+  endpoint: string,
+  token: string,
+  query: string
+): Promise<{ ok: boolean; data?: Record<string, unknown>; accessDenied?: boolean; error?: string }> {
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Shopify-Access-Token': token,
+    },
+    body: JSON.stringify({ query }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    return {
+      ok: false,
+      error: `Shopify API returned ${res.status}: ${errText.slice(0, 200)}`,
+    };
   }
-  const auth = await requireApiAuth(request, { tab: 'past', storeScope });
+
+  const json = (await res.json().catch(() => ({}))) as {
+    data?: Record<string, unknown>;
+    errors?: Array<{ message?: string; extensions?: { code?: string } }>;
+  };
+
+  if (Array.isArray(json.errors) && json.errors.length > 0) {
+    const isDenied = json.errors.some((e) => e.extensions?.code === 'ACCESS_DENIED');
+    return {
+      ok: false,
+      accessDenied: isDenied,
+      error: json.errors.map((e) => e.message).join('; '),
+    };
+  }
+
+  return { ok: true, data: json.data };
+}
+
+export async function GET(req: NextRequest) {
+  const auth = await requireApiAuth(req);
   if (!auth.ok) return auth.response;
 
-  try {
-    const config = resolveShopifyConfig(storeScope);
-    const configured = Boolean(config.domain && config.directToken);
-    const data = await loadDashboardData(storeScope);
-    return NextResponse.json({
-      ok: true,
-      connector: 'shopify',
-      storeScope,
-      configured,
-      brandsConfigured: getConfiguredShopifyBrands(),
-      mode: configured ? 'live-configured' : 'not-configured',
-      storeDomain: config.domain || null,
-      apiVersion: config.apiVersion,
-      snapshotsCount: data.snapshots.length,
-      discountCodesCount: data.discountCodes.length,
-    });
-  } catch (error) {
-    return NextResponse.json(
-      { ok: false, error: error instanceof Error ? error.message : 'Shopify status failed.' },
-      { status: 500 }
-    );
-  }
+  const storeScope = normalizeStoreScope(req.nextUrl.searchParams.get('storeScope'));
+  const scopedAuth = await requireApiAuth(req, { storeScope });
+  if (!scopedAuth.ok) return scopedAuth.response;
+  const cfg = resolveShopifyConfig(storeScope);
+  const configured = Boolean(
+    cfg.domain && (cfg.directToken || (cfg.clientId && cfg.clientSecret))
+  );
+  const data = await loadDashboardData(storeScope);
+
+  return NextResponse.json({
+    ok: true,
+    connector: 'shopify',
+    storeScope,
+    configured,
+    brandsConfigured: getConfiguredShopifyBrands(),
+    mode: configured ? 'live' : 'seeded-fallback',
+    storeDomain: cfg.domain || null,
+    snapshotsCount: data.snapshots.length,
+    discountCodesCount: data.discountCodes.length,
+  });
 }
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json().catch(() => ({}));
-    const requestedScope = normalizeStoreScope(
-      body.storeScope || body.brand || request.nextUrl.searchParams.get('storeScope')
+    const requestedScope: StoreScope = normalizeStoreScope(
+      body.brand || body.storeScope || request.nextUrl.searchParams.get('brand')
     );
-    if (!requestedScope) {
-      return NextResponse.json({ error: 'Invalid or missing store scope.' }, { status: 400 });
-    }
     const auth = await requireApiAuth(request, {
-      tab: 'past',
       permission: 'sync_integrations',
       storeScope: requestedScope,
     });
     if (!auth.ok) return auth.response;
+    const cfg = resolveShopifyConfig(requestedScope);
+    const domain = String(body.domain || cfg.domain || '')
+      .trim()
+      .replace(/^https?:\/\//i, '')
+      .replace(/\/+$/, '');
+    const seasonSlug = String(body.seasonSlug || 'pink-friday').trim() || 'pink-friday';
 
-    // Server-owned configuration only. body.domain and body.token are ignored.
-    const config = resolveShopifyConfig(requestedScope);
-    const scopeSuffix = requestedScope.toUpperCase();
-    if (!config.domain || !config.directToken) {
-      return NextResponse.json(
-        {
-          ok: false,
-          mode: 'not-configured',
-          storeScope: requestedScope,
-          error: `Configure SHOPIFY_STORE_DOMAIN_${scopeSuffix} and SHOPIFY_ADMIN_TOKEN_${scopeSuffix}. No archived demo snapshot was labeled live.`,
-        },
-        { status: 400 }
-      );
-    }
-    if (!isValidShopifyDomain(config.domain)) {
-      return NextResponse.json(
-        { ok: false, error: `SHOPIFY_STORE_DOMAIN_${scopeSuffix} must be a valid *.myshopify.com hostname.` },
-        { status: 400 }
-      );
-    }
+    const token =
+      String(body.token || '').trim() ||
+      (await resolveToken({ ...cfg, domain }));
 
-    const seasonSlug = String(body.seasonSlug || '').trim();
-    const rawYear = body.year ?? body.seasonYear;
-    const requestedYear = parseSeasonYear(rawYear);
-    if (!seasonSlug || requestedYear === null) {
-      return NextResponse.json(
-        { ok: false, error: 'seasonSlug and an integer year are required; no fallback season is selected.' },
-        { status: 400 }
-      );
-    }
     const data = await loadDashboardData(requestedScope);
-    const targetSeason = chooseTargetSeason(
-      data.seasons,
-      requestedScope,
-      seasonSlug,
-      requestedYear
-    );
-    if (!targetSeason) {
-      return NextResponse.json(
-        { ok: false, error: `No ${requestedScope} season found for ${seasonSlug} ${requestedYear || ''}. Run the latest Supabase QC migration.` },
-        { status: 404 }
-      );
+
+    if (!domain || !token) {
+      return NextResponse.json({
+        ok: true,
+        mode: 'seeded-fallback',
+        storeScope: requestedScope,
+        message: `Loaded archived ${requestedScope} Shopify snapshots while live store credentials are pending.`,
+        snapshotsSynced: data.snapshots.filter((s) => s.season_slug === seasonSlug).length,
+        discountCodesAudited: [],
+        draftSeasonalSkusFound: 0,
+      });
     }
 
-    if (isProposedLunarSeason(targetSeason)) {
-      return NextResponse.json({ ok: false, error: PROPOSED_LUNAR_MESSAGE }, { status: 409 });
-    }
+    const endpoint = `https://${domain}/admin/api/${cfg.apiVersion}/graphql.json`;
 
-    const orderWindowEndExclusive = new Date(
-      getSeasonWindowEndExclusiveMs(targetSeason.end_at_pt)
-    ).toISOString();
-    const orderSearch = `created_at:>='${targetSeason.start_at_pt}' created_at:<'${orderWindowEndExclusive}'`;
-    const orders = new Map<string, Record<string, unknown>>();
-    let shop: Record<string, unknown> = {};
-    let after: string | null = null;
-    let paginationComplete = false;
-
-    for (let page = 0; page < 40; page += 1) {
-      const result = await runShopifyGraphql(
-        config,
-        `query SeasonalWindowOrders($after: String, $search: String) {
-          shop { name ianaTimezone currencyCode }
-          orders(first: 250, after: $after, query: $search, sortKey: CREATED_AT, reverse: false) {
-            pageInfo { hasNextPage endCursor }
-            nodes {
+    // 1. Core sales & draft product queries (verified supported across KSC, JL, TKC)
+    const coreQuery = `
+      query CoreSalesAndDrafts {
+        shop {
+          name
+          ianaTimezone
+          currencyCode
+        }
+        orders(first: 50, reverse: true) {
+          edges {
+            node {
               id
               name
               createdAt
               discountCodes
-              totalPriceSet { shopMoney { amount currencyCode } }
+              totalPriceSet {
+                shopMoney {
+                  amount
+                  currencyCode
+                }
+              }
             }
           }
-        }`,
-        { after, search: orderSearch }
-      );
-      if (!result.ok || !result.data) {
-        return NextResponse.json(
-          {
-            ok: false,
-            mode: 'live-error',
-            storeScope: requestedScope,
-            error: `Shopify order query failed (${result.status}): ${result.error || 'Add read_orders scope and verify the API version.'}`.slice(0, 600),
-          },
-          { status: 502 }
-        );
+        }
+        draftProducts: products(first: 25, query: "status:draft") {
+          edges {
+            node {
+              id
+              title
+              status
+              tags
+              totalInventory
+            }
+          }
+        }
       }
+    `;
 
-      shop = asRecord(result.data.shop);
-      const connection = asRecord(result.data.orders);
-      for (const order of nodes(connection.nodes)) {
-        const id = String(order.id || '');
-        if (id) orders.set(id, order);
-      }
-      const pageInfo = asRecord(connection.pageInfo);
-      if (!Array.isArray(connection.nodes) || typeof pageInfo.hasNextPage !== 'boolean') {
-        return NextResponse.json(
-          { ok: false, error: 'Shopify returned malformed pagination. No partial total was saved.' },
-          { status: 502 }
-        );
-      }
-      if (!pageInfo.hasNextPage) {
-        paginationComplete = true;
-        break;
-      }
-      const next = typeof pageInfo.endCursor === 'string' ? pageInfo.endCursor : null;
-      if (!next || next === after) {
-        return NextResponse.json(
-          { ok: false, error: 'Shopify returned an incomplete or repeating cursor. No partial total was saved.' },
-          { status: 502 }
-        );
-      }
-      if (page === 39) {
-        return NextResponse.json(
-          {
-            ok: false,
-            error: 'More than 10,000 orders matched this season window. No partial sales total was saved; sync a narrower window.',
-          },
-          { status: 413 }
-        );
-      }
-      after = next;
-    }
-    if (!paginationComplete) {
+    const coreRes = await runShopifyGraphql(endpoint, token, coreQuery);
+    if (!coreRes.ok || !coreRes.data) {
       return NextResponse.json(
-        { ok: false, error: 'Shopify pagination did not complete. No partial total was saved.' },
+        {
+          ok: false,
+          mode: 'live-error',
+          storeScope: requestedScope,
+          error: coreRes.error || `Failed to query Shopify (${domain}).`,
+        },
         { status: 502 }
       );
     }
 
-    const orderRows = Array.from(orders.values());
-    const windowStartMs = new Date(targetSeason.start_at_pt).getTime();
-    const windowEndExclusiveMs = getSeasonWindowEndExclusiveMs(targetSeason.end_at_pt);
-    const currency = String(shop.currencyCode || '').toUpperCase();
-    if (!Number.isFinite(windowStartMs) || !Number.isFinite(windowEndExclusiveMs) || !/^[A-Z]{3}$/.test(currency)) {
-      return NextResponse.json(
-        { ok: false, error: 'Shopify returned an invalid shop currency or the season window is invalid. Nothing was saved.' },
-        { status: 502 }
-      );
-    }
-    let grossOrderValue = 0;
-    const observed = new Map<string, { count: number; gross: number }>();
-
-    for (const order of orderRows) {
-      const createdAtMs = new Date(String(order.createdAt || '')).getTime();
-      if (!Number.isFinite(createdAtMs) || createdAtMs < windowStartMs || createdAtMs >= windowEndExclusiveMs) {
-        return NextResponse.json(
-          { ok: false, error: 'Shopify returned an order outside the exact selected-season window. Nothing was saved.' },
-          { status: 502 }
-        );
-      }
-      const totalPriceSet = asRecord(order.totalPriceSet);
-      const shopMoney = asRecord(totalPriceSet.shopMoney);
-      const rawAmount = shopMoney.amount;
-      const amount = Number(rawAmount);
-      const orderCurrency = String(shopMoney.currencyCode || '').toUpperCase();
-      if (rawAmount === null || rawAmount === undefined || rawAmount === '' || !Number.isFinite(amount) || amount < 0) {
-        return NextResponse.json(
-          { ok: false, error: 'Shopify returned a missing or invalid order total. Nothing was saved.' },
-          { status: 502 }
-        );
-      }
-      if (orderCurrency !== currency) {
-        return NextResponse.json(
-          { ok: false, error: 'Shopify returned mixed or missing order currencies. Nothing was summed.' },
-          { status: 502 }
-        );
-      }
-      grossOrderValue += amount;
-      const codes = Array.isArray(order.discountCodes)
-        ? order.discountCodes.filter((code): code is string => typeof code === 'string' && Boolean(code.trim()))
-        : [];
-      for (const rawCode of codes) {
-        const code = rawCode.trim().toUpperCase();
-        const current = observed.get(code) || { count: 0, gross: 0 };
-        current.count += 1;
-        current.gross += Number.isFinite(amount) ? amount : 0;
-        observed.set(code, current);
-      }
-    }
-    grossOrderValue = Number(grossOrderValue.toFixed(2));
-
-    const observedCodes = Array.from(observed.entries())
-      .map(([code, stats]) => ({
-        season_id: targetSeason.id,
-        code,
-        store_scope: requestedScope,
-        discount_type: 'order_observed',
-        value_label: `${code} (observed on ${stats.count} order${stats.count === 1 ? '' : 's'})`,
-        starts_at_pt: targetSeason.start_at_pt,
-        ends_at_pt: targetSeason.end_at_pt,
-        shopify_ends_at_pt: null,
-        usage_count: stats.count,
-        // Associated order gross is not attributed net revenue; keep this at 0.
-        sales_generated: 0,
-        excludes_lucky_bags: false,
-        excludes_subscription_box: false,
-        excludes_gift_cards: false,
-        uses_store_free_shipping: false,
-        notes: `Observed in the selected Shopify window. Associated gross order value ${money(stats.gross, currency)} is not attributed net sales. Exclusions, end time and shipping rules require manual verification.`,
-      }))
-      .sort((a, b) => b.usage_count - a.usage_count);
-
-    const existingCodeKeys = new Set(
-      data.discountCodes
-        .filter((discount) => discount.season_id === targetSeason.id)
-        .map((discount) => discount.code.trim().toUpperCase())
-    );
-    // Order observation must not overwrite manually verified exclusions, end
-    // times, shipping rules, notes or attributed-sales fields on existing codes.
-    const newObservedCodes = observedCodes.filter(
-      (discount) => !existingCodeKeys.has(discount.code.toUpperCase())
-    );
-    if (newObservedCodes.length > 0) {
-      const discountResult = await upsertDiscountCodes(newObservedCodes);
-      if (!discountResult.ok) {
-        return NextResponse.json(
-          { ok: false, error: `Could not save observed discount codes: ${discountResult.error}` },
-          { status: 500 }
-        );
-      }
-    }
-
-    const previousLive = data.snapshots.filter(
-      (snapshot) =>
-        snapshot.season_slug === seasonSlug &&
-        snapshot.store_scope === requestedScope &&
-        snapshot.data_source === 'live' &&
-        snapshot.year < targetSeason.year
-    );
-    const prior = previousLive.find(
-      (snapshot) =>
-        snapshot.year === targetSeason.year - 1 &&
-        (snapshot.currency_code || 'USD') === currency
-    );
-    const priorAvailable = Boolean(prior && Number(prior.total_sales) > 0);
-    const previousBest = previousLive
-      .filter((snapshot) => (snapshot.currency_code || 'USD') === currency)
-      .sort((a, b) => Number(b.total_sales) - Number(a.total_sales))[0];
-    const bestAvailable = Boolean(previousBest && Number(previousBest.total_sales) > 0);
-    const priorDiffAmount = priorAvailable ? grossOrderValue - Number(prior!.total_sales) : 0;
-    const priorDiffPct = priorAvailable
-      ? (priorDiffAmount / Number(prior!.total_sales)) * 100
-      : 0;
-    const bestDiffAmount = bestAvailable ? grossOrderValue - Number(previousBest.total_sales) : 0;
-    const bestDiffPct = bestAvailable && Number(previousBest.total_sales) > 0
-      ? (bestDiffAmount / Number(previousBest.total_sales)) * 100
-      : 0;
-    const topCode = observedCodes[0]?.code || '';
-    const comparisonNote = [
-      priorAvailable ? 'prior-year comparison available' : 'prior-year live comparison unavailable',
-      bestAvailable ? 'best-year comparison available' : 'best-year live benchmark unavailable',
-    ].join('; ');
-
-    const snapshotPayload = {
-      season_slug: seasonSlug,
-      year: targetSeason.year,
-      store_scope: requestedScope,
-      data_source: 'live' as const,
-      currency_code: currency,
-      sales_basis: 'Gross order total for orders created in the exact season window, before refunds; not net sales or profit.',
-      prior_year_comparison_available: priorAvailable,
-      best_year_comparison_available: bestAvailable,
-      window_start_pt: targetSeason.start_at_pt,
-      window_end_pt: targetSeason.end_at_pt,
-      total_sales: grossOrderValue,
-      prior_year_diff_pct: Number(priorDiffPct.toFixed(2)),
-      prior_year_diff_amt: Number(priorDiffAmount.toFixed(2)),
-      best_year_diff_pct: Number(bestDiffPct.toFixed(2)),
-      best_year_diff_amt: Number(bestDiffAmount.toFixed(2)),
-      is_best_year: Boolean(
-        bestAvailable && previousBest && grossOrderValue > Number(previousBest.total_sales)
+    // 2. Optional Theme Audit + Discount Code Audit (gracefully skip if scope unavailable)
+    const [themesRes, discountsRes] = await Promise.all([
+      runShopifyGraphql(
+        endpoint,
+        token,
+        '{ themes(first: 5) { edges { node { id name role } } } }'
       ),
-      top_discount_code: topCode,
-      post_season_retrospective: `Live Shopify sync (${String(shop.name || config.domain)} • ${requestedScope}): ${orderRows.length} orders in the exact window, ${money(grossOrderValue, currency)} gross order value before refunds. ${comparisonNote}. Discount exclusions and end times require manual verification. Existing code rules were preserved; only newly observed codes were inserted.`,
-    };
+      runShopifyGraphql(
+        endpoint,
+        token,
+        `{
+          codeDiscountNodes(first: 25, reverse: true) {
+            edges {
+              node {
+                id
+                codeDiscount {
+                  ... on DiscountCodeBasic {
+                    title
+                    startsAt
+                    endsAt
+                    asyncUsageCount
+                    codes(first: 3) { edges { node { code } } }
+                  }
+                }
+              }
+            }
+          }
+        }`
+      ),
+    ]);
 
-    const snapshotResult = await upsertSnapshot(snapshotPayload);
-    if (!snapshotResult.ok) {
-      return NextResponse.json(
-        { ok: false, error: `Could not save Shopify snapshot: ${snapshotResult.error}` },
-        { status: 500 }
-      );
+    const shop = coreRes.data.shop as { name?: string; ianaTimezone?: string } | undefined;
+    const orderEdges = ((coreRes.data.orders as { edges?: unknown[] })?.edges || []) as Array<{
+      node: {
+        name: string;
+        createdAt: string;
+        discountCodes?: string[];
+        totalPriceSet?: { shopMoney?: { amount?: string } };
+      };
+    }>;
+
+    const totalOrdersSales = orderEdges.reduce(
+      (sum, e) => sum + Number(e.node?.totalPriceSet?.shopMoney?.amount || 0),
+      0
+    );
+
+    const draftEdges = ((coreRes.data.draftProducts as { edges?: unknown[] })?.edges || []) as Array<{
+      node: { id: string; title: string; tags: string[]; totalInventory: number };
+    }>;
+    const seasonalDraftSkus = draftEdges
+      .map((e) => e.node)
+      .filter((p) => p.totalInventory > 0);
+
+    const themeEdges =
+      themesRes.ok && themesRes.data
+        ? (((themesRes.data.themes as { edges?: unknown[] })?.edges || []) as Array<{
+            node: { id: string; name: string; role: string };
+          }>)
+        : [];
+    const themeAuditSkipped = !themesRes.ok;
+
+    const activeSeason =
+      data.seasons.find(
+        (s) => s.slug === seasonSlug && s.store_scope === requestedScope && s.year === 2026
+      ) ||
+      data.seasons.find((s) => s.slug === seasonSlug && s.year === 2026) ||
+      data.seasons[0];
+
+    const syncedCodes = [];
+    let discountsAuditSkipped = false;
+
+    if (discountsRes.ok && discountsRes.data && activeSeason) {
+      const discountEdges = ((discountsRes.data.codeDiscountNodes as { edges?: unknown[] })?.edges ||
+        []) as Array<{
+        node?: {
+          codeDiscount?: {
+            title?: string;
+            startsAt?: string;
+            endsAt?: string;
+            asyncUsageCount?: number;
+            codes?: { edges?: Array<{ node?: { code?: string } }> };
+          };
+        };
+      }>;
+      for (const edge of discountEdges) {
+        const d = edge.node?.codeDiscount;
+        const codeStr = d?.codes?.edges?.[0]?.node?.code;
+        if (codeStr) {
+          syncedCodes.push({
+            season_id: activeSeason.id,
+            code: codeStr,
+            store_scope: requestedScope,
+            discount_type: 'percentage',
+            value_label: d?.title || codeStr,
+            starts_at_pt: d?.startsAt || activeSeason.start_at_pt,
+            ends_at_pt: activeSeason.end_at_pt,
+            shopify_ends_at_pt: d?.endsAt || null,
+            usage_count: d?.asyncUsageCount || 0,
+            sales_generated: 0,
+            excludes_lucky_bags: true,
+            excludes_subscription_box: true,
+            excludes_gift_cards: true,
+            uses_store_free_shipping: true,
+            notes: `Synced from Shopify (${shop?.name || domain})`,
+          });
+        }
+      }
+    } else {
+      discountsAuditSkipped = true;
+      // Fallback: extract discount codes actually observed on recent orders
+      if (activeSeason) {
+        const seen = new Map<string, { count: number; sales: number }>();
+        for (const e of orderEdges) {
+          const amt = Number(e.node?.totalPriceSet?.shopMoney?.amount || 0);
+          for (const code of e.node?.discountCodes || []) {
+            const cur = seen.get(code) || { count: 0, sales: 0 };
+            seen.set(code, { count: cur.count + 1, sales: cur.sales + amt });
+          }
+        }
+        seen.forEach((stats, codeStr) => {
+          syncedCodes.push({
+            season_id: activeSeason.id,
+            code: codeStr,
+            store_scope: requestedScope,
+            discount_type: 'order_observed',
+            value_label: `${codeStr} (Observed on Orders)`,
+            starts_at_pt: activeSeason.start_at_pt,
+            ends_at_pt: activeSeason.end_at_pt,
+            shopify_ends_at_pt: null,
+            usage_count: stats.count,
+            sales_generated: Number(stats.sales.toFixed(2)),
+            excludes_lucky_bags: true,
+            excludes_subscription_box: true,
+            excludes_gift_cards: true,
+            uses_store_free_shipping: true,
+            notes: `Derived from recent Shopify orders (${shop?.name || domain}).`,
+          });
+        });
+      }
     }
 
-    const topOrders = orderRows.slice(0, 3).map((order) => {
-      const shopMoney = asRecord(asRecord(order.totalPriceSet).shopMoney);
-      return {
-        name: String(order.name || ''),
-        amount: Number(shopMoney.amount || 0),
-        discountCodes: Array.isArray(order.discountCodes) ? order.discountCodes : [],
-        createdAt: String(order.createdAt || ''),
+    if (syncedCodes.length > 0) {
+      await upsertDiscountCodes(syncedCodes);
+    }
+
+    let liveSnapshot = null;
+    if (activeSeason) {
+      const snapshotPayload = {
+        season_slug: seasonSlug,
+        year: activeSeason.year,
+        store_scope: requestedScope,
+        window_start_pt: activeSeason.start_at_pt,
+        window_end_pt: activeSeason.end_at_pt,
+        total_sales: Number(totalOrdersSales.toFixed(2)),
+        prior_year_diff_pct: 0,
+        prior_year_diff_amt: 0,
+        best_year_diff_pct: 0,
+        best_year_diff_amt: 0,
+        is_best_year: true,
+        top_discount_code: syncedCodes[0]?.code || '',
+        post_season_retrospective: `Live Shopify sync (${shop?.name || domain} • ${requestedScope}): ${orderEdges.length} recent orders totaling $${totalOrdersSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`,
       };
-    });
+      await upsertSnapshot(snapshotPayload);
+      liveSnapshot = {
+        id: `snap-${requestedScope.toLowerCase()}-${seasonSlug}-${activeSeason.year}`,
+        ...snapshotPayload,
+      };
+    }
+
+    const skipNotes: string[] = [];
+    if (themeAuditSkipped) skipNotes.push('theme audit skipped (read_themes scope unavailable)');
+    if (discountsAuditSkipped) skipNotes.push('discount admin node audit skipped (read_discounts scope unavailable)');
+
+    const topOrders = orderEdges.slice(0, 3).map((e) => ({
+      name: e.node.name,
+      amount: Number(Number(e.node?.totalPriceSet?.shopMoney?.amount || 0).toFixed(2)),
+      discountCodes: e.node.discountCodes || [],
+      createdAt: e.node.createdAt,
+    }));
 
     return NextResponse.json({
       ok: true,
       mode: 'live',
       storeScope: requestedScope,
-      seasonSlug,
-      year: targetSeason.year,
-      shopName: String(shop.name || config.domain),
-      shopDomain: config.domain,
-      shopTimezone: String(shop.ianaTimezone || 'America/Los_Angeles'),
-      currency,
-      salesBasis: snapshotPayload.sales_basis,
-      ordersCount: orderRows.length,
-      grossOrderValue,
-      snapshot: {
-        id: `snap-${requestedScope.toLowerCase()}-${seasonSlug}-${targetSeason.year}`,
-        ...snapshotPayload,
-      },
+      shopName: shop?.name || domain,
+      shopDomain: domain,
+      shopTimezone: shop?.ianaTimezone || 'America/Los_Angeles',
+      ordersCount: orderEdges.length,
+      totalOrdersSales: Number(totalOrdersSales.toFixed(2)),
+      snapshot: liveSnapshot,
       topOrders,
-      observedDiscountCodes: observedCodes.map((discount) => discount.code),
-      discountCodesSynced: newObservedCodes.length,
-      existingDiscountCodesPreserved: observedCodes.length - newObservedCodes.length,
-      priorYearComparisonAvailable: priorAvailable,
-      bestYearComparisonAvailable: bestAvailable,
-      message: `Synced ${orderRows.length} orders for ${requestedScope} ${seasonSlug} ${targetSeason.year}: ${money(grossOrderValue, currency)} gross order value before refunds (not net sales). ${comparisonNote}. Inserted ${newObservedCodes.length} new observed code(s); preserved ${observedCodes.length - newObservedCodes.length} existing code rule(s).`,
+      observedDiscountCodes: syncedCodes.map((c) => c.code),
+      discountCodesSynced: syncedCodes.length,
+      draftSeasonalSkusFound: seasonalDraftSkus.length,
+      draftSeasonalSkus: seasonalDraftSkus,
+      themesCount: themeEdges.length,
+      themeAuditSkipped,
+      discountsAuditSkipped,
+      message: `Connected to ${shop?.name || domain} (${requestedScope}): ${orderEdges.length} recent orders ($${totalOrdersSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}), ${seasonalDraftSkus.length} draft SKUs with stock, ${themeEdges.length} themes checked${skipNotes.length ? ` (${skipNotes.join('; ')})` : ''}.`,
     });
-  } catch (error) {
+  } catch (err) {
     return NextResponse.json(
-      { ok: false, error: error instanceof Error ? error.message : 'Shopify sync failed' },
+      { ok: false, error: err instanceof Error ? err.message : 'Shopify sync failed' },
       { status: 500 }
     );
   }

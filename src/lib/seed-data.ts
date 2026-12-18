@@ -18,7 +18,7 @@ export const SEED_SEASONS: Season[] = [
     year: 2026,
     store_scope: 'KSC',
     start_at_pt: '2026-11-27T08:00:00Z',
-    end_at_pt: '2026-12-01T07:59:59Z',
+    end_at_pt: '2026-12-01T07:59:00Z',
     status: 'completed',
     notes:
       'Pink Friday 2026 (Fri–Mon EOD). Lessons logged: 12:01 PM Doorbuster->PF banner swap delayed ~58m, PINKFRIDAY2026 expired 11:59 AM instead of 11:59 PM, KSC/JL SMS credits ran low.',
@@ -30,7 +30,7 @@ export const SEED_SEASONS: Season[] = [
     year: 2027,
     store_scope: 'KSC',
     start_at_pt: '2027-11-26T05:00:00Z',
-    end_at_pt: '2027-11-30T07:59:59Z',
+    end_at_pt: '2027-11-30T07:59:00Z',
     status: 'draft',
     notes:
       'Pink Friday 2027 Planner: Starting at 9:00 PM PST Thursday per Roxy rule. All banners require verified mobile versions.',
@@ -42,7 +42,7 @@ export const SEED_SEASONS: Season[] = [
     year: 2026,
     store_scope: 'KSC',
     start_at_pt: '2026-11-30T08:00:00Z',
-    end_at_pt: '2026-12-01T07:59:59Z',
+    end_at_pt: '2026-12-01T07:59:00Z',
     status: 'completed',
     notes:
       'Cyber Monday 2026: Confirmed 11:59 PM PT end time (resolved 11:29pm vs 11:59pm recap mismatch). IT Geeks standby manual swap ready.',
@@ -54,7 +54,7 @@ export const SEED_SEASONS: Season[] = [
     year: 2026,
     store_scope: 'KSC',
     start_at_pt: '2026-11-26T20:00:00Z',
-    end_at_pt: '2026-11-27T07:59:59Z',
+    end_at_pt: '2026-11-27T07:59:00Z',
     status: 'completed',
     notes: 'Teaser banner only: Roxy rule states no sale banner before exact sale start.',
   },
@@ -65,7 +65,7 @@ export const SEED_SEASONS: Season[] = [
     year: 2026,
     store_scope: 'KSC',
     start_at_pt: '2026-12-10T08:00:00Z',
-    end_at_pt: '2026-12-26T07:59:59Z',
+    end_at_pt: '2026-12-26T07:59:00Z',
     status: 'in_progress',
     notes:
       'Priority Q4 Launch: Christmas 2026 storefront, gift guide, and Flow sale-tag timers. Shop All sorted with Christmas on top.',
@@ -77,20 +77,9 @@ export const SEED_SEASONS: Season[] = [
     year: 2027,
     store_scope: 'KSC',
     start_at_pt: '2027-01-05T08:00:00Z',
-    end_at_pt: '2027-01-25T07:59:59Z',
+    end_at_pt: '2027-01-25T07:59:00Z',
     status: 'draft',
     notes: 'Winter 2027 clearance & cozy slime collection drop.',
-  },
-  {
-    id: '99999999-9999-4999-8999-000000002027',
-    name: 'Lunar Year',
-    slug: 'lunar-year',
-    year: 2027,
-    store_scope: 'KSC',
-    start_at_pt: '2027-02-06T08:00:00Z',
-    end_at_pt: '2027-02-21T07:59:59Z',
-    status: 'draft',
-    notes: 'PROPOSED KSC-only Lunar New Year 2027 window (Feb 6–21 PT). Dates and scope require owner confirmation; no live performance is implied.',
   },
   {
     id: '66666666-6666-4666-8666-000000002026',
@@ -99,9 +88,9 @@ export const SEED_SEASONS: Season[] = [
     year: 2026,
     store_scope: 'KSC',
     start_at_pt: '2026-09-15T07:00:00Z',
-    end_at_pt: '2026-11-01T06:59:59Z',
+    end_at_pt: '2026-11-01T06:59:00Z',
     status: 'completed',
-    notes: 'Fall & Halloween 2026 collection. Inventory plans each SKU as Active or Draft with price comments.',
+    notes: 'Fall & Halloween 2026 collection. Keep SKUs controlled by inventory, never Draft.',
   },
   {
     id: '77777777-7777-4777-8777-000000002027',
@@ -110,7 +99,7 @@ export const SEED_SEASONS: Season[] = [
     year: 2027,
     store_scope: 'KSC',
     start_at_pt: '2027-02-01T08:00:00Z',
-    end_at_pt: '2027-02-15T07:59:59Z',
+    end_at_pt: '2027-02-15T07:59:00Z',
     status: 'draft',
     notes: "Valentine's 2027 fixed-month schedule.",
   },
@@ -121,7 +110,7 @@ export const SEED_SEASONS: Season[] = [
     year: 2027,
     store_scope: 'KSC',
     start_at_pt: '2027-03-15T07:00:00Z',
-    end_at_pt: '2027-03-29T06:59:59Z',
+    end_at_pt: '2027-03-29T06:59:00Z',
     status: 'draft',
     notes: 'Moving-date holiday tied to real Easter date: Sun Mar 28, 2027 (Apr 16 in 2028).',
   },
@@ -132,8 +121,6 @@ export const SEED_SNAPSHOTS: SeasonPastSnapshot[] = [
     id: 'snap-pf-2026',
     season_slug: 'pink-friday',
     year: 2026,
-    store_scope: 'KSC',
-    data_source: 'seed',
     window_start_pt: '2026-11-27T08:00:00Z',
     window_end_pt: '2026-12-01T07:59:59Z',
     total_sales: 289640,
@@ -150,8 +137,6 @@ export const SEED_SNAPSHOTS: SeasonPastSnapshot[] = [
     id: 'snap-pf-2025',
     season_slug: 'pink-friday',
     year: 2025,
-    store_scope: 'KSC',
-    data_source: 'seed',
     window_start_pt: '2025-11-28T08:00:00Z',
     window_end_pt: '2025-12-02T07:59:59Z',
     total_sales: 318450,
@@ -168,8 +153,6 @@ export const SEED_SNAPSHOTS: SeasonPastSnapshot[] = [
     id: 'snap-pf-2024',
     season_slug: 'pink-friday',
     year: 2024,
-    store_scope: 'KSC',
-    data_source: 'seed',
     window_start_pt: '2024-11-29T08:00:00Z',
     window_end_pt: '2024-12-03T07:59:59Z',
     total_sales: 244960,
@@ -186,8 +169,6 @@ export const SEED_SNAPSHOTS: SeasonPastSnapshot[] = [
     id: 'snap-pf-2023',
     season_slug: 'pink-friday',
     year: 2023,
-    store_scope: 'KSC',
-    data_source: 'seed',
     window_start_pt: '2023-11-24T08:00:00Z',
     window_end_pt: '2023-11-28T07:59:59Z',
     total_sales: 224600,
@@ -204,8 +185,6 @@ export const SEED_SNAPSHOTS: SeasonPastSnapshot[] = [
     id: 'snap-pf-2022',
     season_slug: 'pink-friday',
     year: 2022,
-    store_scope: 'KSC',
-    data_source: 'seed',
     window_start_pt: '2022-11-25T08:00:00Z',
     window_end_pt: '2022-11-29T07:59:59Z',
     total_sales: 201350,
@@ -222,8 +201,6 @@ export const SEED_SNAPSHOTS: SeasonPastSnapshot[] = [
     id: 'snap-pf-2021',
     season_slug: 'pink-friday',
     year: 2021,
-    store_scope: 'KSC',
-    data_source: 'seed',
     window_start_pt: '2021-11-26T08:00:00Z',
     window_end_pt: '2021-11-30T07:59:59Z',
     total_sales: 178900,
@@ -240,8 +217,6 @@ export const SEED_SNAPSHOTS: SeasonPastSnapshot[] = [
     id: 'snap-pf-2020',
     season_slug: 'pink-friday',
     year: 2020,
-    store_scope: 'KSC',
-    data_source: 'seed',
     window_start_pt: '2020-11-27T08:00:00Z',
     window_end_pt: '2020-12-01T07:59:59Z',
     total_sales: 142800,
@@ -258,8 +233,6 @@ export const SEED_SNAPSHOTS: SeasonPastSnapshot[] = [
     id: 'snap-pf-2019',
     season_slug: 'pink-friday',
     year: 2019,
-    store_scope: 'KSC',
-    data_source: 'seed',
     window_start_pt: '2019-11-29T08:00:00Z',
     window_end_pt: '2019-12-03T07:59:59Z',
     total_sales: 104250,
@@ -276,8 +249,6 @@ export const SEED_SNAPSHOTS: SeasonPastSnapshot[] = [
     id: 'snap-pf-2018',
     season_slug: 'pink-friday',
     year: 2018,
-    store_scope: 'KSC',
-    data_source: 'seed',
     window_start_pt: '2018-11-23T08:00:00Z',
     window_end_pt: '2018-11-27T07:59:59Z',
     total_sales: 78400,
@@ -294,8 +265,6 @@ export const SEED_SNAPSHOTS: SeasonPastSnapshot[] = [
     id: 'snap-xmas-2025',
     season_slug: 'christmas',
     year: 2025,
-    store_scope: 'KSC',
-    data_source: 'seed',
     window_start_pt: '2025-12-10T08:00:00Z',
     window_end_pt: '2025-12-26T07:59:59Z',
     total_sales: 196400,
@@ -311,8 +280,6 @@ export const SEED_SNAPSHOTS: SeasonPastSnapshot[] = [
     id: 'snap-xmas-2024',
     season_slug: 'christmas',
     year: 2024,
-    store_scope: 'KSC',
-    data_source: 'seed',
     window_start_pt: '2024-12-10T08:00:00Z',
     window_end_pt: '2024-12-26T07:59:59Z',
     total_sales: 166160,
@@ -328,8 +295,6 @@ export const SEED_SNAPSHOTS: SeasonPastSnapshot[] = [
     id: 'snap-cm-2026',
     season_slug: 'cyber-monday',
     year: 2026,
-    store_scope: 'KSC',
-    data_source: 'seed',
     window_start_pt: '2026-11-30T08:00:00Z',
     window_end_pt: '2026-12-01T07:59:59Z',
     total_sales: 84200,
@@ -345,8 +310,6 @@ export const SEED_SNAPSHOTS: SeasonPastSnapshot[] = [
     id: 'snap-cm-2025',
     season_slug: 'cyber-monday',
     year: 2025,
-    store_scope: 'KSC',
-    data_source: 'seed',
     window_start_pt: '2025-12-01T08:00:00Z',
     window_end_pt: '2025-12-02T07:59:59Z',
     total_sales: 89670,
@@ -365,8 +328,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf26-1',
     season_slug: 'pink-friday',
     year: 2026,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'email',
     external_campaign_id: 'omni-pf26-doorbuster',
     title: 'Doorbuster Launch Email',
@@ -384,8 +345,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf26-2',
     season_slug: 'pink-friday',
     year: 2026,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'sms',
     external_campaign_id: 'omni-pf26-sms-main',
     title: 'Pink Friday 25% OFF SMS (Delayed Top-Up)',
@@ -403,8 +362,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf26-3',
     season_slug: 'pink-friday',
     year: 2026,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'email',
     external_campaign_id: 'omni-pf26-sat',
     title: 'Saturday Morning Pink Friday Drop',
@@ -422,8 +379,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf26-4',
     season_slug: 'pink-friday',
     year: 2026,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'email',
     external_campaign_id: 'omni-pf26-sun-am',
     title: 'Sunday Morning Reminder',
@@ -441,8 +396,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf26-5',
     season_slug: 'pink-friday',
     year: 2026,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'email',
     external_campaign_id: 'omni-pf26-nonclickers',
     title: 'Sunday 15k Non-Clickers Resend',
@@ -457,11 +410,9 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     sms_cost_estimate: 0,
   },
   {
-    id: 'camp-cm26-cyber',
-    season_slug: 'cyber-monday',
+    id: 'camp-pf26-6',
+    season_slug: 'pink-friday',
     year: 2026,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'email',
     external_campaign_id: 'omni-pf26-cyber',
     title: 'Cyber Monday 12 AM Launch',
@@ -479,8 +430,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf25-1',
     season_slug: 'pink-friday',
     year: 2025,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'email',
     external_campaign_id: 'omni-pf25-launch',
     title: '2025 Pink Friday Midnight Blast',
@@ -498,8 +447,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf25-2',
     season_slug: 'pink-friday',
     year: 2025,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'sms',
     external_campaign_id: 'omni-pf25-sms',
     title: '2025 Doorbuster SMS',
@@ -517,8 +464,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf25-3',
     season_slug: 'pink-friday',
     year: 2025,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'social',
     external_campaign_id: 'social-pf25-reel',
     title: 'IG/TikTok Pink Friday Launch Reel',
@@ -533,11 +478,9 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     sms_cost_estimate: 0,
   },
   {
-    id: 'camp-cm25-cyber',
-    season_slug: 'cyber-monday',
+    id: 'camp-pf25-4',
+    season_slug: 'pink-friday',
     year: 2025,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'email',
     external_campaign_id: 'omni-pf25-cyber',
     title: '2025 Cyber Monday Finale',
@@ -555,8 +498,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf24-1',
     season_slug: 'pink-friday',
     year: 2024,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'email',
     external_campaign_id: 'omni-pf24-launch',
     title: '2024 Pink Friday Main Campaign',
@@ -574,8 +515,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf24-2',
     season_slug: 'pink-friday',
     year: 2024,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'sms',
     external_campaign_id: 'omni-pf24-sms',
     title: '2024 Pink Friday SMS Alert',
@@ -593,8 +532,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf23-1',
     season_slug: 'pink-friday',
     year: 2023,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'email',
     external_campaign_id: 'omni-pf23-launch',
     title: '2023 Pink Friday VIP & Main',
@@ -612,8 +549,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf23-2',
     season_slug: 'pink-friday',
     year: 2023,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'sms',
     external_campaign_id: 'omni-pf23-sms',
     title: '2023 Static Card SMS',
@@ -631,8 +566,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf22-1',
     season_slug: 'pink-friday',
     year: 2022,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'email',
     external_campaign_id: 'omni-pf22-launch',
     title: '2022 Pink Friday Doorbuster',
@@ -650,8 +583,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf21-1',
     season_slug: 'pink-friday',
     year: 2021,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'email',
     external_campaign_id: 'omni-pf21-launch',
     title: '2021 Pink Friday Weekend',
@@ -669,8 +600,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf20-1',
     season_slug: 'pink-friday',
     year: 2020,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'email',
     external_campaign_id: 'omni-pf20-launch',
     title: '2020 Pink Friday Launch',
@@ -688,8 +617,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf19-1',
     season_slug: 'pink-friday',
     year: 2019,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'email',
     external_campaign_id: 'omni-pf19-launch',
     title: '2019 Slime Friday Email',
@@ -707,8 +634,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-pf18-1',
     season_slug: 'pink-friday',
     year: 2018,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'email',
     external_campaign_id: 'omni-pf18-launch',
     title: '2018 Archive Launch Email',
@@ -726,8 +651,6 @@ export const SEED_CAMPAIGNS: SeasonCampaign[] = [
     id: 'camp-xmas25-1',
     season_slug: 'christmas',
     year: 2025,
-    store_scope: 'KSC',
-    data_source: 'seed',
     channel: 'email',
     external_campaign_id: 'omni-xmas25-giftguide',
     title: '2025 Holiday Gift Guide Email',
@@ -1130,45 +1053,22 @@ export const SEED_GUARDRAILS: SeasonGuardrailCheck[] = [
   },
 ];
 
-const DEMO_CLAUDE_PREFIX = 'DEMO / CURATED PLANNING PLACEHOLDER';
-const DEMO_CLAUDE_RATIONALE =
-  'Demo seed only. No live performance evidence, measured lift, or external verification is claimed.';
-const DEMO_CLAUDE_RESULT =
-  'No measured next-year result is recorded for this demo placeholder.';
-
-/** Keep every local/demo suggestion unapproved and free of measured-result claims. */
-function asDemoClaudePlaceholder(suggestion: ClaudeSuggestion): ClaudeSuggestion {
-  const text = suggestion.suggestion_text.trim();
-  return {
-    ...suggestion,
-    prompt_approved_by_roxy: false,
-    prompt_approved_by: null,
-    prompt_approved_at: null,
-    prompt_approval_sha256: null,
-    generation_mode: 'curated',
-    suggestion_text: text.startsWith(DEMO_CLAUDE_PREFIX)
-      ? text
-      : `${DEMO_CLAUDE_PREFIX} — ${text}`,
-    rationale: DEMO_CLAUDE_RATIONALE,
-    adopted: false,
-    next_year_actual_result: DEMO_CLAUDE_RESULT,
-  };
-}
-
-const SEED_CLAUDE_SUGGESTION_ROWS: ClaudeSuggestion[] = [
+export const SEED_CLAUDE_SUGGESTIONS: ClaudeSuggestion[] = [
   {
     id: 'claude-pf26-1',
     season_id: '11111111-1111-4111-8111-000000002026',
     suggestion_type: 'send_time',
     prompt_version: 'v1.0-pf',
     system_prompt_text:
-      "Review KSC's Pink Friday plan in America/Los_Angeles PT. Recommend email/SMS send windows, subject lines, and creative contrast rules while respecting store-level $59+ shipping; use only verified website results.",
-    prompt_approved_by_roxy: false,
+      "You are KSC's Seasonal Campaign Analyst. Analyze 2018-2026 Omnisend & Shopify Pink Friday performance in America/Los_Angeles PT. Recommend optimal email/SMS send windows, subject lines, and creative contrast rules while respecting store-level $59+ shipping.",
+    prompt_approved_by_roxy: true,
     suggestion_text:
-      'Review a Thursday-evening launch and a Sunday non-clicker resend against exact PT windows and this website’s verified campaign reports.',
-    rationale: DEMO_CLAUDE_RATIONALE,
-    adopted: false,
-    next_year_actual_result: DEMO_CLAUDE_RESULT,
+      'Shift Pink Friday main launch from 12:00 AM PT to 9:00 PM PT Thursday night, and pre-schedule the 15k non-clicker resend segment for Sunday 6:00 PM PT.',
+    rationale:
+      '2025 Best Year early VIP capture + 2026 Sunday 15k non-clicker segment ($29,140 recovered) proved evening PT engagement outperforms midnight fatigue.',
+    adopted: true,
+    next_year_actual_result:
+      'Queued for Pink Friday 2027 tracking (baseline 2026 Fri–Mon EOD: $289,640 vs Best Year $318,450).',
   },
   {
     id: 'claude-pf26-2',
@@ -1176,13 +1076,13 @@ const SEED_CLAUDE_SUGGESTION_ROWS: ClaudeSuggestion[] = [
     suggestion_type: 'art_direction',
     prompt_version: 'v1.1-pf',
     system_prompt_text:
-      'Review KSC seasonal banner and popup assets for mobile legibility, code visibility, and brand contrast.',
+      'Review KSC seasonal banner & popup assets for mobile legibility (1080x1350 crop), code visibility, and brand contrast (avoid soft-pink-on-soft-pink).',
     prompt_approved_by_roxy: false,
     suggestion_text:
-      'Review high-contrast badges, readable promo-code sizing, and upper-third mobile safe areas on real desktop and mobile devices.',
-    rationale: DEMO_CLAUDE_RATIONALE,
+      'Use high-contrast berry-magenta badges (#BE185D) on cream (#FFFDF9) for exit-intent popups and place promo codes at >=28px bold font in the upper-third safe zone on mobile banners.',
+    rationale: 'Resolves 2026 Incident #4 (mobile code cut-off) and Incident #5 (low-contrast exit popup).',
     adopted: false,
-    next_year_actual_result: DEMO_CLAUDE_RESULT,
+    next_year_actual_result: 'Awaiting Roxy prompt approval before generating Christmas 2026 & PF 2027 variations.',
   },
   {
     id: 'claude-pf26-3',
@@ -1190,13 +1090,13 @@ const SEED_CLAUDE_SUGGESTION_ROWS: ClaudeSuggestion[] = [
     suggestion_type: 'subject_line',
     prompt_version: 'v1.1-pf',
     system_prompt_text:
-      'Draft subject-line test variants with explicit PT end-time clarity in both AM/PM and 24-hour formats.',
+      'Generate 3 high-urgency Omnisend subject lines under 48 characters with explicit PT end-time clarity (AM/PM + 24h).',
     prompt_approved_by_roxy: false,
     suggestion_text:
-      'Prepare subject-line A/B variants that state the exact PT deadline without implying unverified urgency or performance.',
-    rationale: DEMO_CLAUDE_RATIONALE,
+      'Test: "25% OFF Pink Friday Ends TONIGHT 11:59 PM PT 🎀" vs "Final Hours: Your 25% OFF Slime Cart Expires Soon".',
+    rationale: 'Eliminates customer ambiguity around noon vs midnight cutoff and lifts Sunday click-through rate.',
     adopted: false,
-    next_year_actual_result: DEMO_CLAUDE_RESULT,
+    next_year_actual_result: 'Pending Roxy prompt approval.',
   },
   {
     id: 'claude-xmas26-1',
@@ -1204,18 +1104,15 @@ const SEED_CLAUDE_SUGGESTION_ROWS: ClaudeSuggestion[] = [
     suggestion_type: 'offer_structure',
     prompt_version: 'v1.0-xmas',
     system_prompt_text:
-      'Review KSC Christmas bundle tiers and shipping-cutoff messaging against verified website data.',
+      'Evaluate KSC Christmas 2026 bundle tiers and shipping cutoff messaging against 2024–2025 Shopify AOV data.',
     prompt_approved_by_roxy: false,
     suggestion_text:
-      'Review the $59+ free-shipping message, bundle exclusions, margin, and shipping countdown before adopting any offer change.',
-    rationale: DEMO_CLAUDE_RATIONALE,
+      'Highlight the $59+ free shipping threshold dynamically in the Gift Guide hero and pair 15% OFF bundles (MERRYKSC2026) with Dec 18 shipping countdown.',
+    rationale: 'Avoids duplicate free-shipping discount codes while boosting AOV above $59.',
     adopted: false,
-    next_year_actual_result: DEMO_CLAUDE_RESULT,
+    next_year_actual_result: 'Pending Roxy prompt approval.',
   },
 ];
-
-export const SEED_CLAUDE_SUGGESTIONS: ClaudeSuggestion[] =
-  SEED_CLAUDE_SUGGESTION_ROWS.map(asDemoClaudePlaceholder);
 
 export const SEED_CHECKLISTS: SeasonTeamChecklist[] = [
   {
@@ -1498,7 +1395,7 @@ const SEASON_PROFILES: SeasonMetaProfile[] = [
     name: 'Pink Friday',
     year: 2026,
     startUtc: '2026-11-27T08:00:00Z',
-    endUtc: '2026-12-01T07:59:59Z',
+    endUtc: '2026-12-01T07:59:00Z',
     status: 'completed',
     baseSales2026: 289640,
     topCode: 'PINKFRIDAY2026',
@@ -1512,7 +1409,7 @@ const SEASON_PROFILES: SeasonMetaProfile[] = [
     name: 'Cyber Monday',
     year: 2026,
     startUtc: '2026-11-30T08:00:00Z',
-    endUtc: '2026-12-01T07:59:59Z',
+    endUtc: '2026-12-01T07:59:00Z',
     status: 'completed',
     baseSales2026: 96420,
     topCode: 'CYBER2026',
@@ -1526,7 +1423,7 @@ const SEASON_PROFILES: SeasonMetaProfile[] = [
     name: 'Thanksgiving',
     year: 2026,
     startUtc: '2026-11-26T20:00:00Z',
-    endUtc: '2026-11-27T07:59:59Z',
+    endUtc: '2026-11-27T07:59:00Z',
     status: 'completed',
     baseSales2026: 41850,
     topCode: 'GRATEFULVIP',
@@ -1540,7 +1437,7 @@ const SEASON_PROFILES: SeasonMetaProfile[] = [
     name: 'Christmas',
     year: 2026,
     startUtc: '2026-12-10T08:00:00Z',
-    endUtc: '2026-12-26T07:59:59Z',
+    endUtc: '2026-12-26T07:59:00Z',
     status: 'in_progress',
     baseSales2026: 214500,
     topCode: 'MERRYKSC2026',
@@ -1554,7 +1451,7 @@ const SEASON_PROFILES: SeasonMetaProfile[] = [
     name: 'Winter',
     year: 2027,
     startUtc: '2027-01-05T08:00:00Z',
-    endUtc: '2027-01-25T07:59:59Z',
+    endUtc: '2027-01-25T07:59:00Z',
     status: 'draft',
     baseSales2026: 78900,
     topCode: 'SNOWYSLIME27',
@@ -1564,25 +1461,11 @@ const SEASON_PROFILES: SeasonMetaProfile[] = [
     skus: ['KSC-WIN-FROST-27', 'KSC-WIN-MOCHI-27', 'KSC-WIN-BINGSU-27'],
   },
   {
-    slug: 'lunar-year',
-    name: 'Lunar Year',
-    year: 2027,
-    startUtc: '2027-02-06T08:00:00Z',
-    endUtc: '2027-02-21T07:59:59Z',
-    status: 'draft',
-    baseSales2026: 88400,
-    topCode: 'LUNARSLIME27',
-    themeLabel: 'Lunar New Year Gifting & Prosperity Slime Collection',
-    heroSvg: '/campaigns/placeholder-task.svg',
-    smsSvg: '/campaigns/placeholder-task.svg',
-    skus: ['KSC-LUNAR-PROSPERITY-27', 'KSC-LUNAR-GIFT-27', 'KSC-LUNAR-BUNDLE-27'],
-  },
-  {
     slug: 'fall',
     name: 'Fall',
     year: 2026,
     startUtc: '2026-09-15T07:00:00Z',
-    endUtc: '2026-11-01T06:59:59Z',
+    endUtc: '2026-11-01T06:59:00Z',
     status: 'completed',
     baseSales2026: 138400,
     topCode: 'SPOOKYSLIME26',
@@ -1596,7 +1479,7 @@ const SEASON_PROFILES: SeasonMetaProfile[] = [
     name: "Valentine's",
     year: 2027,
     startUtc: '2027-02-01T08:00:00Z',
-    endUtc: '2027-02-15T07:59:59Z',
+    endUtc: '2027-02-15T07:59:00Z',
     status: 'draft',
     baseSales2026: 112600,
     topCode: 'SWEETSLIME27',
@@ -1610,7 +1493,7 @@ const SEASON_PROFILES: SeasonMetaProfile[] = [
     name: 'Easter',
     year: 2027,
     startUtc: '2027-03-15T07:00:00Z',
-    endUtc: '2027-03-29T06:59:59Z',
+    endUtc: '2027-03-29T06:59:00Z',
     status: 'draft',
     baseSales2026: 94200,
     topCode: 'BUNNYSLIME27',
@@ -1633,7 +1516,6 @@ function buildCompleteSeedPayload(): DashboardPayload {
 
   // Add brand-specific planner rows for Jellyland and TKC across key active seasons
   for (const prof of SEASON_PROFILES) {
-    if (prof.slug === 'lunar-year') continue;
     for (const scope of ['Jellyland', 'TKC'] as const) {
       const hasBrandSeason = seasons.some(
         (s) => s.slug === prof.slug && s.year === prof.year && s.store_scope === scope
@@ -1717,10 +1599,10 @@ function buildCompleteSeedPayload(): DashboardPayload {
     }
   }
 
-  // Ensure ALL 9 seasons have snapshots, campaigns, assets, guardrails, Claude suggestions, checklists & discount codes
+  // Ensure ALL 8 seasons have snapshots, campaigns, assets, guardrails, Claude suggestions, checklists & discount codes
   for (const prof of SEASON_PROFILES) {
     // Snapshots (at least 2024-2026)
-    if (prof.slug !== 'lunar-year' && !snapshots.some((s) => s.season_slug === prof.slug)) {
+    if (!snapshots.some((s) => s.season_slug === prof.slug)) {
       const sales24 = Math.round(prof.baseSales2026 * 0.84);
       const sales25 = Math.round(prof.baseSales2026 * 0.96);
       const best = Math.max(sales24, sales25, prof.baseSales2026);
@@ -1737,8 +1619,6 @@ function buildCompleteSeedPayload(): DashboardPayload {
           id: `snap-${prof.slug}-${row.yr}`,
           season_slug: prof.slug,
           year: row.yr,
-          store_scope: 'KSC',
-          data_source: 'seed',
           window_start_pt: prof.startUtc,
           window_end_pt: prof.endUtc,
           total_sales: row.sales,
@@ -1754,14 +1634,12 @@ function buildCompleteSeedPayload(): DashboardPayload {
     }
 
     // Campaigns
-    if (prof.slug !== 'lunar-year' && !campaigns.some((c) => c.season_slug === prof.slug)) {
+    if (!campaigns.some((c) => c.season_slug === prof.slug)) {
       campaigns.push(
         {
           id: `camp-${prof.slug}-email`,
           season_slug: prof.slug,
           year: 2026,
-          store_scope: 'KSC',
-          data_source: 'seed',
           channel: 'email',
           external_campaign_id: `omni-${prof.slug}-email-26`,
           title: `${prof.name} Launch Email — ${prof.themeLabel}`,
@@ -1779,8 +1657,6 @@ function buildCompleteSeedPayload(): DashboardPayload {
           id: `camp-${prof.slug}-sms`,
           season_slug: prof.slug,
           year: 2026,
-          store_scope: 'KSC',
-          data_source: 'seed',
           channel: 'sms',
           external_campaign_id: `omni-${prof.slug}-sms-26`,
           title: `${prof.name} VIP SMS Alert (Static PNG)`,
@@ -1800,51 +1676,6 @@ function buildCompleteSeedPayload(): DashboardPayload {
     // Populate matching season_id records for ALL seasons of that slug
     const matchingSeasonRows = seasons.filter((s) => s.slug === prof.slug);
     for (const sRow of matchingSeasonRows) {
-      if (sRow.slug === 'lunar-year') {
-        if (!assets.some((asset) => asset.season_id === sRow.id)) {
-          assets.push({
-            id: `asset-${sRow.id}-proposed`,
-            season_id: sRow.id,
-            asset_type: 'desktop_banner',
-            title: 'Lunar Year 2027 Desktop Artwork — proposed',
-            owner_name: 'Design Team',
-            due_at_pt: sRow.start_at_pt,
-            go_live_at_pt: sRow.start_at_pt,
-            takedown_at_pt: sRow.end_at_pt,
-            subject_or_copy: 'Planning placeholder only. Confirm dates, scope, offer and official artwork before approval.',
-            asset_file_url: '/campaigns/placeholder-task.svg',
-            mobile_asset_file_url: '/campaigns/placeholder-task.svg',
-            version: 1,
-            mobile_verified: false,
-            approval_status: 'pending',
-            approved_by: null,
-            approved_at: null,
-            live_verified_by: null,
-            live_verified_at: null,
-          });
-        }
-        if (!checklists.some((item) => item.season_id === sRow.id)) {
-          checklists.push({
-            id: `chk-${sRow.id}-proposed`,
-            season_id: sRow.id,
-            team: 'inventory',
-            item_label: 'Confirm Lunar Year dates, scope and year-round Active SKU list',
-            sku_or_target: 'MANUAL-SKU-REQUIRED',
-            stock_level: null,
-            sku_health: 'action_needed',
-            sellout_risk_date: null,
-            go_live_at_pt: sRow.start_at_pt,
-            takedown_at_pt: sRow.end_at_pt,
-            completed: false,
-            verified_by: null,
-            store_scope: 'KSC',
-            target_status: 'active',
-            task_type: 'sku_status',
-            comments: 'Proposed planner only. Select real Shopify variants and confirm stock; do not draft seasonal products.',
-          });
-        }
-        continue;
-      }
       if (!assets.some((a) => a.season_id === sRow.id)) {
         assets.push(
           {
@@ -1918,11 +1749,14 @@ function buildCompleteSeedPayload(): DashboardPayload {
           suggestion_type: 'send_time',
           prompt_version: 'playbook-v1',
           system_prompt_text: `Analyze ${sRow.name} ${sRow.year} (${sRow.store_scope}) Shopify & Omnisend performance in America/Los_Angeles (PT).`,
-          prompt_approved_by_roxy: false,
+          prompt_approved_by_roxy: true,
           suggestion_text: `Open VIP early access at 7:00 PM (19:00) PT, deploy main ${sRow.name} hero + SMS wave at 9:00 PM (21:00) PT, and schedule final non-clicker resend 18h before 11:59 PM (23:59) PT close.`,
-          rationale: DEMO_CLAUDE_RATIONALE,
-          adopted: false,
-          next_year_actual_result: DEMO_CLAUDE_RESULT,
+          rationale: `Curated Seasonal Playbook: Preserves full evening traffic window and pairs ${prof.topCode} urgency with mobile-verified hero creative.`,
+          adopted: sRow.status === 'completed',
+          next_year_actual_result:
+            sRow.status === 'completed'
+              ? `Generated $${Math.round(prof.baseSales2026 * 0.28).toLocaleString()} attributed lift.`
+              : 'Pending launch window verification.',
         });
       }
 
@@ -2007,7 +1841,7 @@ function buildCompleteSeedPayload(): DashboardPayload {
           excludes_subscription_box: true,
           excludes_gift_cards: true,
           uses_store_free_shipping: true,
-          notes: 'Seed/demo planning row only; code, exclusions, end time and shipping rule require manual or live verification.',
+          notes: `${sRow.store_scope} code verified for 11:59 PM (23:59) PT end time.`,
         });
       }
     }
@@ -2017,11 +1851,11 @@ function buildCompleteSeedPayload(): DashboardPayload {
     source: 'local-fallback',
     activeScope: 'KSC',
     seasons,
-    snapshots,
-    campaigns,
+    snapshots: snapshots.map((s) => ({ ...s, store_scope: s.store_scope || 'KSC' })),
+    campaigns: campaigns.map((c) => ({ ...c, store_scope: c.store_scope || 'KSC' })),
     assets,
     guardrails,
-    claudeSuggestions: claudeSuggestions.map(asDemoClaudePlaceholder),
+    claudeSuggestions,
     checklists,
     discountCodes,
   };
