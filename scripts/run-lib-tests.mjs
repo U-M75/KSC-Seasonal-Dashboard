@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'ksc-lib-tests-'));
 const tsc = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc');
-const files = ['permissions', 'timezone', 'campaign-utils', 'season-rules', 'slackAuth', 'env-status', 'seed-data', 'types']
+const files = ['permissions', 'timezone', 'campaign-utils', 'season-rules', 'slackAuth', 'integrations', 'shopifyAdmin', 'env-status', 'seed-data', 'types']
   .map((name) => path.join(root, 'src', 'lib', `${name}.ts`));
 
 const run = (command, args, env = process.env) => {

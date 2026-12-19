@@ -4,10 +4,9 @@ A multi-website seasonal planning dashboard for **KSC**, **Jellyland**, and **TK
 
 Built with Next.js 15, React 18, TypeScript, Supabase/PostgreSQL, and Slack DM one-time passwords (OTP).
 
-> **Data honesty:** rows labeled `seed` are planning/demo data, not measured live performance. Blank integration credentials produce an unconfigured response; they never authorize a demo row to be presented as a live sync. Production does not substitute the local in-memory demo store.
+> **Data honesty:** `live` rows are provider-synced records; `seed` rows are planning/demo data, not measured performance; and team checklist tasks are saved manual instructions unless a row is explicitly labeled as a live provider row. A Shopify product lookup helps select a variant, but saving that task does not prove a live sync or change Shopify. Blank integration credentials produce an unconfigured/archived-response label; they never authorize demo data to be presented as live. Production does not substitute the local in-memory demo store.
 
 ## Requirements
-
 
 - Node.js **22 or newer** (verified with 22.14.0)
 - npm 10+
@@ -73,7 +72,7 @@ Use the **existing Supabase project and existing variable names**. The QC migrat
 
 `NEXT_PUBLIC_SUPABASE_ANON_KEY` is optional legacy configuration; it is not sufficient for server reads/writes. The QC migration revokes direct `anon`/`authenticated` table access and grants the required tables to `service_role`.
 
-For sign-in, configure the Slack app and workspace policy to permit the methods used by the app: `users.lookupByEmail`, `conversations.open`, `chat.postMessage`, and `chat.delete`. User Access directory lookup also uses `users.list`. Operational channel notifications additionally require `SLACK_CHANNEL_ID` and membership of the bot in that channel. Test these permissions in a non-production Slack workspace before go-live.
+For sign-in, configure the Slack app and workspace policy to permit the methods used by the app: `users.lookupByEmail`, `conversations.open`, `chat.postMessage`, and `chat.update`; the usual scopes are `users:read.email`, `im:write`, `chat:write`, and `users:read` for directory lookup. `chat.delete` is used only to clean up an **unused** OTP if challenge setup fails. After a successful sign-in or elevation verification, the original DM remains and its PIN is replaced by exactly **“This PIN has been used.”** Operational channel notifications additionally require `SLACK_CHANNEL_ID` and membership of the bot in that channel. Test these permissions in a non-production Slack workspace before go-live; local mocks do not prove Slack delivery.
 
 OTP challenges expire after 10 minutes, allow at most five verification attempts, and have a 15-second request cooldown. Configured challenges are persisted in Supabase. Sessions use an HTTP-only, SameSite=Lax cookie; Secure is enabled in production.
 
@@ -94,7 +93,7 @@ Optional existing settings:
 | `SHOPIFY_API_VERSION` | `2026-10` |
 | `ANTHROPIC_API_KEY` | Blank: curated/hold suggestions only |
 
-No additional Vercel variables are required. Advanced integration tuning has safe defaults when unset. Pin currently supported provider API versions for your accounts. Shopify totals are gross order value for orders created in the exact season window, before refunds—not net sales or profit. Omnisend replacement accepts only exact-scope live email rows and deletes only stale live rows after validation; seed/manual rows are preserved.
+No additional Vercel variables are required. Advanced integration tuning has safe defaults when unset. Pin currently supported provider API versions for your accounts. `SHOPIFY_API_VERSION` defaults to `2026-10`; if the existing deployment still has a retired value such as `2025-10`, update that existing variable to a supported stable version. For explicit read-only Shopify product/order queries only, the client can retry once using the actual version returned in `X-Shopify-API-Version` and show a warning. Mutations are never retried by this fallback, and a mocked fallback is not proof that the hosted credential/version is fixed. Shopify totals are gross order value for orders created in the exact season window, before refunds—not net sales or profit. Omnisend replacement accepts only exact-scope live email rows and deletes only stale live rows after validation; seed/manual rows are preserved.
 
 ## 4. Run
 
@@ -138,12 +137,19 @@ The app then uses its explicit **Local Demo Preview** identity and an in-memory 
 - Claude prompt approval is bound to approver identity, timestamp, prompt version, and prompt hash. Plan-editing permission does not inherit prompt-governance permission, and denied requests do not reach persistence mutations.
 - Proposed Lunar Year planning remains explicitly draft/proposed and cannot acquire borrowed campaign history or approval/live-verification evidence.
 
+## Current correction behavior
+
+- **Forward View:** only seasons with a valid exclusive end in the future and a status other than `completed` are selectable. Expired Pink Friday remains available in Past View/archive; it is not deleted or reclassified as a future season.
+- **Proposed Lunar Year:** the displayed 6–21 February 2027 KSC window is still a draft plan. Live sync, AI, approvals, and live verification stay blocked; manual planning and SKU tasks remain available. Only the exact known legacy Lunar placeholder is normalized—real user tasks and confirmed Lunar plans are preserved.
+- **Inventory/Web tasks:** product search is website-scoped and loads products before variants, with pagination and explicit live/archived labels. The search icon has non-overlapping input padding. A manual SKU can be entered or looked up with `sku:…`; manual entry clears any previously selected product/variant identity, and submitting saves a task instruction without changing Shopify status, price, or inventory.
+- **Sidebar:** navigation, workspace status, and clocks scroll in their own area. Profile and Log Out stay in a fixed bottom section outside that scroll area on desktop and in the mobile drawer.
+
 ## Verification
 
 See [`VERIFICATION.md`](./VERIFICATION.md) for the dated results and limitations. The short local checklist is:
 
 ```bash
-npm run test:lib                 # 17 library boundary tests
+npm run test:lib                 # 21 library boundary tests
 npm run lint                     # ESLint CLI; currently 0 errors, 16 warnings
 npx tsc --noEmit --incremental false
 npm run build:sql                # regenerate; review the resulting diff
@@ -175,10 +181,10 @@ In terminal 3:
 
 ```bash
 node tests/auth-route-smoke.mjs       # 45 checks
-node tests/production-browser-smoke.mjs  # optional; requires Playwright/Chromium
+node tests/production-browser-smoke.mjs  # 12 checks; requires Playwright/Chromium
 ```
 
-The browser harness imports `playwright` by default. Install Playwright and Chromium separately if desired; `KSC_PLAYWRIGHT_MODULE` may point to an existing Playwright module for an isolated test harness. It expects the same mock and signed server above.
+The browser harness imports `playwright` by default. Install Playwright and Chromium separately if desired; `KSC_PLAYWRIGHT_MODULE` may point to an existing Playwright module for an isolated test harness. It expects the same mock and signed server above. Its extended fixture includes an expired Pink Friday row and a future draft Lunar row, and it checks Forward filtering, Lunar lock/text, product/variant loading, manual-SKU payload behavior, and fixed Profile/Log Out visibility. Shopify and checklist responses in that browser test are mocked; it is not a live provider or hosted-database test.
 
 ### Credential-stripped demo HTTP suite
 
@@ -196,11 +202,12 @@ node tests/route-smoke.mjs          # 41 checks
 
 - [ ] Back up and rehearse the correct fresh/upgrade SQL path on a disposable PostgreSQL database.
 - [ ] Set unique production secrets and server-only Supabase/Slack/integration credentials in the hosting provider.
-- [ ] Confirm the initial admin can receive a real Slack OTP and complete elevation OTP.
+- [ ] Confirm the initial admin can receive a real Slack OTP and complete elevation OTP; after use, confirm the DM remains and shows exactly “This PIN has been used.” in place of the PIN.
 - [ ] Verify scoped users cannot read or mutate another website, including direct API requests.
+- [ ] Update the existing `SHOPIFY_API_VERSION` if it is retired, then run one authorized read-only product/order request per website; confirm the response version and warning behavior without retrying mutations.
 - [ ] Run one controlled Shopify and Omnisend sync per website; reconcile totals, campaign classification, and preserved manual rows.
 - [ ] Send a test Slack notification only from current saved evidence; confirm zero-open Teams reminders return 409.
 - [ ] Test approved and changed Claude prompts, curated fallback, adoption, and next-year actual-result notes.
-- [ ] Review seed versus live labels, proposed Lunar rows, mobile layout, and hosting logs before enabling general access.
+- [ ] Review live versus seed/manual labels, proposed Lunar rows, expired-season Forward filtering, product/manual-SKU tasks, fixed Profile/Log Out controls, mobile layout, and hosting logs before enabling general access.
 
 Local mocks and builds do not prove hosted persistence, provider delivery, or production authorization. Complete the live checklist in a controlled staging environment.

@@ -53,13 +53,126 @@ try {
 
   await visibleButton(page, 'Forward View & Guardrails').click({ noWaitAfter: true });
   await page.getByText('Forward View & Launch Guardrails', { exact: false }).first().waitFor();
-  assert.match(await body(page), /No saved records match this website\/season/);
-  console.log('OK signed Forward View navigation and expired-fixture empty state');
+  await page.getByText('Lunar Year 2027 Launch Schedule', { exact: false }).first().waitFor();
+  const forwardText = await body(page);
+  assert.match(forwardText, /Lunar Year 2027 · Draft plan/);
+  assert.match(forwardText, /Live sync, AI and approvals unlock after owner confirmation/);
+  assert.doesNotMatch(forwardText, /Lunar Year dates and KSC-only scope are still proposed/);
+  assert.equal(await page.locator('button:visible', { hasText: /^Pink Friday/ }).count(), 0);
+  await page.locator('.desktop-sidebar button[aria-current="page"]', { hasText: 'Forward View & Guardrails' }).waitFor();
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: '/tmp/ksc-ux-forward.png', fullPage: false });
+  console.log('OK Forward View hides expired Pink Friday and shows concise Lunar draft status');
+
+  await visibleButton(page, 'Past View — Archive').click({ noWaitAfter: true });
+  await page.locator('button:visible', { hasText: /^Lunar Year/ }).first().click({ noWaitAfter: true });
+  await page.getByText('Draft plan ·', { exact: false }).first().waitFor();
+  assert.match(await body(page), /Live sync, AI and approvals unlock after owner confirmation/);
+  assert.equal(await visibleButton(page, 'Sync Shopify Sales').count(), 0);
+  assert.equal(await visibleButton(page, 'Sync Omnisend Live Emails').count(), 0);
+  console.log('OK proposed Lunar Past View locks live sync without a click-error');
 
   await visibleButton(page, 'Inventory & Web Teams').click({ noWaitAfter: true });
   await page.getByText('Inventory, Web & Operations Teams', { exact: false }).first().waitFor();
-  assert.doesNotMatch(await body(page), /TKC-ONLY-SEASON-FIXTURE/);
-  console.log('OK signed Teams navigation and website isolation');
+  await page.getByText('Lunar Year draft — select real SKUs and confirm stock', { exact: false }).first().waitFor();
+  const lunarTeamsText = await body(page);
+  assert.doesNotMatch(lunarTeamsText, /TKC-ONLY-SEASON-FIXTURE/);
+  assert.doesNotMatch(lunarTeamsText, /MANUAL-SKU-REQUIRED/);
+  assert.doesNotMatch(lunarTeamsText, /Confirm Lunar Year dates, scope and year-round Active SKU list/);
+  assert.match(lunarTeamsText, /Plan: Keep Active/i);
+  assert.match(lunarTeamsText, /Draft placeholder · not live/);
+  console.log('OK signed Teams navigation, website isolation and safe legacy Lunar placeholder');
+
+  const productRequests = [];
+  await page.route('**/api/shopify/products?*', async (route) => {
+    const url = new URL(route.request().url());
+    productRequests.push(url);
+    const productId = url.searchParams.get('productId');
+    const payload = productId ? {
+      ok: true,
+      mode: 'live',
+      variants: [{
+        id: 'gid://shopify/ProductVariant/1',
+        productId: 'gid://shopify/Product/1',
+        productTitle: 'Cloud Slime',
+        variantTitle: 'Default',
+        sku: 'CLOUD-123',
+        price: 12.5,
+        inventoryQuantity: 7,
+        status: 'active',
+      }],
+    } : {
+      ok: true,
+      mode: 'live',
+      productOptions: [{ id: 'gid://shopify/Product/1', title: 'Cloud Slime', status: 'active' }],
+      totalProducts: 1,
+    };
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(payload),
+    });
+  });
+  await visibleButton(page, 'New SKU Task').click({ noWaitAfter: true });
+  await page.getByRole('dialog').waitFor();
+  const searchInput = page.getByLabel('Search Shopify products');
+  await searchInput.waitFor();
+  const searchPadding = await searchInput.evaluate((element) => getComputedStyle(element).paddingLeft);
+  assert.equal(searchPadding, '40px');
+  await page.waitForFunction(() => {
+    const select = document.querySelector('#product-picker');
+    return select && !select.disabled && select.options.length > 1;
+  });
+  await page.locator('#product-picker').selectOption('gid://shopify/Product/1');
+  await page.waitForFunction(() => {
+    const select = document.querySelector('#variant-picker');
+    return select && !select.disabled && select.options.length > 1;
+  });
+  await page.locator('#variant-picker').selectOption('gid://shopify/ProductVariant/1');
+  assert.equal(await page.getByLabel('Manual SKU').inputValue(), 'CLOUD-123');
+
+  const manualRequestPromise = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === '/api/shopify/products' && url.searchParams.get('search') === 'sku:MANUAL-999';
+  });
+  await page.getByLabel('Manual SKU').fill('MANUAL-999');
+  await page.getByRole('button', { name: 'Find SKU in Shopify' }).click();
+  await manualRequestPromise;
+  await page.waitForFunction(() => {
+    const select = document.querySelector('#product-picker');
+    return select && !select.disabled && select.options.length > 1;
+  });
+  assert.ok(productRequests.some((url) => url.searchParams.get('search') === 'sku:MANUAL-999'));
+  await page.screenshot({ path: '/tmp/ksc-ux-teams.png', fullPage: false });
+  await page.getByRole('button', { name: 'Close task modal' }).click();
+
+  let manualTaskPayload = null;
+  await page.route('**/api/checklists', async (route) => {
+    if (route.request().method() !== 'POST') {
+      await route.continue();
+      return;
+    }
+    manualTaskPayload = route.request().postDataJSON();
+    await route.fulfill({
+      status: 201,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, data: { id: 'browser-manual-task' } }),
+    });
+  });
+  await visibleButton(page, 'New SKU Task').click({ noWaitAfter: true });
+  await page.getByRole('dialog').waitFor();
+  await page.getByLabel('Task Title *').fill('Manual SKU browser task');
+  await page.getByLabel('Manual SKU').fill('MANUAL-999');
+  await page.getByRole('button', { name: 'Create Team Task', exact: true }).click();
+  await page.getByText('Task created for KSC.', { exact: false }).waitFor();
+  assert.equal(manualTaskPayload.sku_or_target, 'MANUAL-999');
+  assert.equal(manualTaskPayload.product_id, null);
+  assert.equal(manualTaskPayload.variant_id, null);
+  assert.equal(manualTaskPayload.store_scope, 'KSC');
+  assert.equal(manualTaskPayload.target_status, 'active');
+  await page.unroute('**/api/checklists');
+  await page.unroute('**/api/shopify/products?*');
+  console.log('OK Shopify search padding, product/variant loading, manual SKU lookup and manual task payload', { searchPadding });
 
   await visibleButton(page, 'Claude AI Layer').click({ noWaitAfter: true });
   await page.getByText('Claude AI Recommendation Layer', { exact: false }).first().waitFor();
@@ -79,11 +192,35 @@ try {
   await page.getByText('KSC WORKSPACE', { exact: false }).first().waitFor();
   console.log('OK global brand switching');
 
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 1440, height: 700 });
+  const desktopProfile = page.locator('.desktop-sidebar').getByRole('button', { name: 'Profile', exact: true });
+  await desktopProfile.waitFor({ state: 'visible' });
+  const desktopProfileBox = await desktopProfile.boundingBox();
+  assert.ok(desktopProfileBox && desktopProfileBox.y >= 0 && desktopProfileBox.y + desktopProfileBox.height <= 700);
+  await page.screenshot({ path: '/tmp/ksc-ux-sidebar.png', fullPage: false });
+  console.log('OK desktop Profile stays visible without sidebar scrolling', desktopProfileBox);
+
+  await page.setViewportSize({ width: 390, height: 700 });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: 'Open Navigation Menu' }).waitFor();
   await page.getByRole('button', { name: 'Open Navigation Menu' }).click();
   await page.getByRole('button', { name: 'Close Navigation Menu' }).waitFor();
+  const mobileProfile = page.locator('aside:visible').getByRole('button', { name: 'Profile', exact: true });
+  await mobileProfile.waitFor({ state: 'visible' });
+  // The drawer slides in for 300ms; wait for its final on-screen position rather
+  // than measuring the first animation frame.
+  await page.waitForFunction(() => {
+    const button = [...document.querySelectorAll('aside button')]
+      .find((element) => element.textContent?.trim() === 'Profile');
+    if (!button) return false;
+    const rect = button.getBoundingClientRect();
+    const drawer = button.closest('aside');
+    return drawer && drawer.getBoundingClientRect().left >= -0.5 &&
+      rect.left >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight;
+  });
+  const mobileProfileBox = await mobileProfile.boundingBox();
+  assert.ok(mobileProfileBox && mobileProfileBox.x >= 0 && mobileProfileBox.y >= 0 && mobileProfileBox.y + mobileProfileBox.height <= 700);
+  console.log('OK mobile Profile stays visible without drawer scrolling', mobileProfileBox);
   await visibleButton(page, 'Forward View & Guardrails').click({ noWaitAfter: true });
   await page.getByText('Forward View & Launch Guardrails', { exact: false }).first().waitFor();
   const dimensions = await page.evaluate(() => ({

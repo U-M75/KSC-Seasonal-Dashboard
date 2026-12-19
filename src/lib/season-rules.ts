@@ -1,7 +1,18 @@
-import type { Season, SeasonAssetTask } from './types';
+import type { Season, SeasonAssetTask, SeasonTeamChecklist } from './types';
+import { getSeasonWindowEndExclusiveMs } from './timezone';
 
 export const PROPOSED_LUNAR_MESSAGE =
-  'Lunar Year dates and KSC-only scope are still proposed. Owner confirmation is required before live sync, AI generation, artwork approval, guardrail audits, or live verification.';
+  'Draft plan only: KSC, 6–21 February 2027 (Las Vegas PT). Live sync, AI and approvals unlock after owner confirmation.';
+
+export const LUNAR_DRAFT_TASK_TITLE =
+  'Lunar Year draft — select real SKUs and confirm stock';
+export const LUNAR_DRAFT_TASK_COMMENTS =
+  'Draft task only — no Shopify change has been made. Select a real variant or enter a SKU, then confirm stock manually.';
+
+const LEGACY_LUNAR_TASK_TITLE =
+  'Confirm Lunar Year dates, scope and year-round Active SKU list';
+const LEGACY_LUNAR_TASK_COMMENTS =
+  'Proposed planner only. Select real Shopify variants and confirm stock; do not draft seasonal products.';
 
 export function isProposedLunarSeason(
   season: Pick<Season, 'slug' | 'status'> | null | undefined
@@ -9,6 +20,36 @@ export function isProposedLunarSeason(
   return season?.slug === 'lunar-year' && season.status === 'draft';
 }
 
+/**
+ * Clean only the known demo placeholder already saved by the earlier migration.
+ * Real user tasks and confirmed Lunar plans are never rewritten by this display helper.
+ */
+export function normalizeLunarDraftChecklist<T extends Pick<
+  SeasonTeamChecklist,
+  'season_id' | 'item_label' | 'sku_or_target' | 'comments'
+>>(item: T, season: Pick<Season, 'id' | 'slug' | 'status'>): T {
+  if (!isProposedLunarSeason(season) || item.season_id !== season.id) return item;
+  const isKnownPlaceholder =
+    item.sku_or_target === 'MANUAL-SKU-REQUIRED' &&
+    item.item_label === LEGACY_LUNAR_TASK_TITLE &&
+    item.comments === LEGACY_LUNAR_TASK_COMMENTS;
+  if (!isKnownPlaceholder) return item;
+  return {
+    ...item,
+    item_label: LUNAR_DRAFT_TASK_TITLE,
+    sku_or_target: '',
+    comments: LUNAR_DRAFT_TASK_COMMENTS,
+  };
+}
+
+/** Forward View contains only unexpired, non-completed planning windows. */
+export function isSeasonOpenForForwardView(
+  season: Pick<Season, 'end_at_pt' | 'status'>,
+  now = Date.now()
+): boolean {
+  const endExclusive = getSeasonWindowEndExclusiveMs(season.end_at_pt);
+  return Number.isFinite(endExclusive) && endExclusive > now && season.status !== 'completed';
+}
 
 export function parseSeasonYear(value: unknown): number | null {
   const year = typeof value === 'number'

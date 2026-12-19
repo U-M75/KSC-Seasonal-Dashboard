@@ -10,9 +10,53 @@ export interface SlackDirectoryMember {
   is_guest: boolean;
 }
 
+export type SlackOtpPurpose = 'signin' | 'elevation';
+
 export interface SlackOtpMessageRef {
   slackChannel?: string | null;
   slackMessageTs?: string | null;
+  purpose?: SlackOtpPurpose;
+  email?: string;
+}
+
+export const USED_SLACK_PIN_MESSAGE = 'This PIN has been used.';
+
+function slackOtpHeading(purpose: SlackOtpPurpose, targetEmail?: string): string {
+  return purpose === 'elevation'
+    ? `Your Seasonal Operations Hub Super User verification code (${String(targetEmail || '').trim()}):`
+    : 'Your Seasonal Operations Hub sign-in code:';
+}
+
+/** Build the Slack DM without ever putting the raw PIN in a challenge token or log. */
+export function buildSlackOtpMessage(opts: {
+  code: string;
+  purpose?: SlackOtpPurpose;
+  targetEmail?: string;
+}): string {
+  const code = String(opts.code || '').trim();
+  if (!/^\d{6}$/.test(code)) throw new Error('A 6-digit OTP is required.');
+  const purpose = opts.purpose === 'elevation' ? 'elevation' : 'signin';
+  return [
+    slackOtpHeading(purpose, opts.targetEmail),
+    '',
+    `${code.slice(0, 3)} ${code.slice(3)}`,
+    '',
+    "Expires in 10 minutes. If you didn't ask for this, ignore it and please contact the app developer.",
+  ].join('\n');
+}
+
+/** Keep the original DM visible while removing the consumed PIN from it. */
+export function buildUsedSlackOtpMessage(
+  ref: Pick<SlackOtpMessageRef, 'purpose' | 'email'>
+): string {
+  const purpose = ref.purpose === 'elevation' ? 'elevation' : 'signin';
+  return [
+    slackOtpHeading(purpose, ref.email),
+    '',
+    USED_SLACK_PIN_MESSAGE,
+    '',
+    'This code is no longer valid. Request a new code from Seasonal Operations Hub if you need one.',
+  ].join('\n');
 }
 
 let cachedSlackUsers: SlackDirectoryMember[] | null = null;
@@ -100,7 +144,44 @@ export async function sendSlackDirectMessage(opts: {
   };
 }
 
-/** Delete the original OTP message after successful verification. */
+/**
+ * Mark a successfully consumed OTP without deleting the surrounding Slack DM.
+ * chat.update uses the existing chat:write scope; no history scope or new variable.
+ */
+export async function markSlackOtpMessageUsed(
+  ref: SlackOtpMessageRef
+): Promise<{ ok: boolean; error?: string }> {
+  const channel = String(ref.slackChannel || '').trim();
+  const ts = String(ref.slackMessageTs || '').trim();
+  // Local demo/bypass challenges have no Slack message.
+  if (!channel || !ts) return { ok: true };
+
+  try {
+    const token = requireSeasonalSlackBotToken();
+    const { res, data } = await slackJsonRequest('chat.update', token, {
+      channel,
+      ts,
+      text: buildUsedSlackOtpMessage(ref),
+      mrkdwn: true,
+    });
+    if (res.ok && data.ok) return { ok: true };
+    // If somebody already removed the DM, no usable PIN remains visible.
+    if (data.error === 'message_not_found' || data.error === 'channel_not_found') {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      error: `Slack could not mark the used PIN: ${data.error || `HTTP ${res.status}`}. Please contact the app developer.`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: `${error instanceof Error ? error.message : 'Slack update failed'} Please contact the app developer.`,
+    };
+  }
+}
+
+/** Delete only an unused OTP message after challenge-setup failure. */
 export async function deleteSlackOtpMessage(
   ref: SlackOtpMessageRef
 ): Promise<{ ok: boolean; error?: string }> {
@@ -119,12 +200,12 @@ export async function deleteSlackOtpMessage(
     }
     return {
       ok: false,
-      error: `Slack could not delete the used code: ${data.error || `HTTP ${res.status}`}. Please contact the app developer.`,
+      error: `Slack could not remove the unused code after setup failed: ${data.error || `HTTP ${res.status}`}. Please contact the app developer.`,
     };
   } catch (error) {
     return {
       ok: false,
-      error: `${error instanceof Error ? error.message : 'Slack delete failed'} Please contact the app developer.`,
+      error: `${error instanceof Error ? error.message : 'Slack cleanup failed'} Please contact the app developer.`,
     };
   }
 }

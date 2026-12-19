@@ -391,8 +391,8 @@ export async function verifyOtpChallengeToken(
     };
   }
 
-  // Do not consume here. The route first removes the Slack message, then calls
-  // consumeOtpChallenge atomically. A cleanup failure therefore remains retryable.
+  // Do not consume here. The route first marks the Slack PIN as used, then calls
+  // consumeOtpChallenge atomically. A Slack update failure therefore remains retryable.
   return { valid: true, payload };
 }
 

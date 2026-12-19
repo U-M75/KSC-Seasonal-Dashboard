@@ -92,30 +92,75 @@ td {
   flex-shrink: 0;
   background: #ffffff;
   border-right: 1px solid var(--line);
-  padding: 16px 12px 14px;
+  padding: 12px 10px 10px;
   display: flex;
   flex-direction: column;
   position: sticky;
   top: 0;
   height: 100vh;
+  height: 100dvh;
+  min-height: 0;
   z-index: 20;
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(244, 143, 177, 0.4) transparent;
+  overflow: hidden;
 }
 
-.sidebar::-webkit-scrollbar {
+.sidebar-brand-header,
+.sidebar-user-section {
+  flex-shrink: 0;
+  background: #ffffff;
+}
+
+.sidebar-scroll-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(244, 143, 177, 0.4) transparent;
+  padding-right: 2px;
+}
+
+.sidebar-logo {
+  max-height: 64px;
+}
+
+.desktop-sidebar .side-nav {
+  gap: 1px;
+  padding-top: 2px;
+}
+
+.desktop-sidebar .side-nav-btn {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.sidebar-user-section {
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 -8px 14px rgba(255, 255, 255, 0.96);
+}
+
+@media (max-height: 740px) {
+  .sidebar-clock {
+    display: none;
+  }
+  .sidebar-logo {
+    max-height: 48px;
+  }
+}
+
+.sidebar-scroll-content::-webkit-scrollbar {
   width: 5px;
 }
-.sidebar::-webkit-scrollbar-track {
+.sidebar-scroll-content::-webkit-scrollbar-track {
   background: transparent;
 }
-.sidebar::-webkit-scrollbar-thumb {
+.sidebar-scroll-content::-webkit-scrollbar-thumb {
   background: rgba(244, 143, 177, 0.4);
   border-radius: 999px;
 }
-.sidebar::-webkit-scrollbar-thumb:hover {
+.sidebar-scroll-content::-webkit-scrollbar-thumb:hover {
   background: var(--pink);
 }
 

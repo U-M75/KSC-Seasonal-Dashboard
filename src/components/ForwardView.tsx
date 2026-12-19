@@ -469,8 +469,9 @@ export default function ForwardView({
   return (
     <div className="space-y-5">
       {proposedLunar && (
-        <div role="alert" className="rounded-xl border border-[#ead59a] bg-[#fff8e6] px-4 py-3 text-xs font-bold leading-relaxed text-[#805c20]">
-          PROPOSED / UNCONFIRMED — {PROPOSED_LUNAR_MESSAGE} Manual planning and SKU confirmation tasks remain available.
+        <div role="status" className="rounded-xl border border-[#bae6fd] bg-[#eaf7fa] px-4 py-3 text-xs leading-relaxed text-[#27677a]">
+          <strong className="font-extrabold">Lunar Year 2027 · Draft plan</strong>
+          <p className="mb-0 mt-1 font-semibold">{PROPOSED_LUNAR_MESSAGE} Manual planning and SKU tasks remain available.</p>
         </div>
       )}
       {/* Clean Season Window Header */}

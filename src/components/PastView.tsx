@@ -27,6 +27,7 @@ import {
 import { AuthenticatedSeasonalUser, canPerform } from '@/lib/permissions';
 import { SeasonCampaign, SeasonPastSnapshot, StoreScope } from '@/lib/types';
 import { prepareEmailCampaignsForView } from '@/lib/campaign-utils';
+import { PROPOSED_LUNAR_MESSAGE } from '@/lib/season-rules';
 import {
   formatCurrency,
   formatLasVegasDateOnly,
@@ -43,6 +44,7 @@ interface PastViewProps {
   seasonSlug: string;
   seasonName: string;
   seasonYear: number;
+  isProposed?: boolean;
   snapshots: SeasonPastSnapshot[];
   campaigns: SeasonCampaign[];
   onRefreshData: (opts?: { snapshot?: SeasonPastSnapshot; scope?: StoreScope }) => Promise<void>;
@@ -55,6 +57,7 @@ export default function PastView({
   seasonSlug,
   seasonName,
   seasonYear,
+  isProposed = false,
   snapshots,
   campaigns,
   onRefreshData,
@@ -167,6 +170,10 @@ export default function PastView({
   }, [campaignsWithMetrics]);
 
   async function handleSync(target: 'shopify' | 'omnisend') {
+    if (isProposed) {
+      setSyncBanner({ text: PROPOSED_LUNAR_MESSAGE, isError: true });
+      return;
+    }
     if (target === 'shopify') setSyncingShopify(true);
     else setSyncingOmnisend(true);
     setSyncBanner(null);
@@ -224,30 +231,36 @@ export default function PastView({
           >
             {seasonName} {seasonYear} • Historical Archive ({seasonSnapshots.length} saved years)
           </span>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => handleSync('shopify')}
-              disabled={syncingShopify}
-              className="ksc-btn-primary inline-flex items-center gap-1.5 text-xs"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncingShopify ? 'animate-spin' : ''}`} />
-              {syncingShopify ? 'Syncing Shopify...' : 'Sync Shopify Sales'}
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSync('omnisend')}
-              disabled={syncingOmnisend}
-              className="ksc-btn-pink inline-flex items-center gap-1.5 text-xs"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncingOmnisend ? 'animate-spin' : ''}`} />
-              {syncingOmnisend ? 'Syncing Omnisend...' : 'Sync Omnisend Live Emails'}
-            </button>
-          </div>
+          {isProposed ? (
+            <span className="max-w-xl rounded-xl bg-[#fff8e6] px-3 py-2 text-[11px] font-bold leading-relaxed text-[#805c20]">
+              Draft plan · {PROPOSED_LUNAR_MESSAGE}
+            </span>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleSync('shopify')}
+                disabled={syncingShopify}
+                className="ksc-btn-primary inline-flex items-center gap-1.5 text-xs"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncingShopify ? 'animate-spin' : ''}`} />
+                {syncingShopify ? 'Syncing Shopify...' : 'Sync Shopify Sales'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSync('omnisend')}
+                disabled={syncingOmnisend}
+                className="ksc-btn-pink inline-flex items-center gap-1.5 text-xs"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncingOmnisend ? 'animate-spin' : ''}`} />
+                {syncingOmnisend ? 'Syncing Omnisend...' : 'Sync Omnisend Live Emails'}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {isAutoSyncing && (
+      {isAutoSyncing && !isProposed && (
         <div
           role="status"
           className="flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold"
@@ -289,7 +302,9 @@ export default function PastView({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="ksc-stat-card">
           <p className="text-[10px] font-black uppercase tracking-wider" style={{ color: 'var(--brown-soft)' }}>
-            Latest Saved Window ({latestYear?.year ?? '—'})
+            {latestYear?.data_source === 'live'
+              ? `Latest Shopify Live Sync (${latestYear.year})`
+              : `Latest Saved Window — Not Live (${latestYear?.year ?? '—'})`}
           </p>
           {isAutoSyncing && !latestYear ? (
             <div className="ksc-skeleton mt-2 h-7 w-28" />
@@ -453,7 +468,9 @@ export default function PastView({
 
       {yearsWithoutCampaigns.length > 0 && (
         <div className="rounded-xl border border-dashed px-4 py-2.5 text-xs font-semibold" style={{ borderColor: '#f0cbd7', background: 'var(--card)', color: 'var(--brown-soft)' }}>
-          No curated live emails to display for {yearsWithoutCampaigns.join(', ')}. Sync the selected year above; unavailable years stay compact and Shopify history remains visible. Omnisend Reports generally supports up to 5 years of lookback.
+          {isProposed
+            ? `No live campaigns are expected for this draft plan (${yearsWithoutCampaigns.join(', ')}). Live sync unlocks after owner confirmation.`
+            : `No curated live emails to display for ${yearsWithoutCampaigns.join(', ')}. Sync the selected year above; unavailable years stay compact and Shopify history remains visible. Omnisend Reports generally supports up to 5 years of lookback.`}
         </div>
       )}
 
@@ -468,7 +485,9 @@ export default function PastView({
             No saved Shopify snapshots or live campaigns yet for {storeScope}
           </h3>
           <p className="mt-1 text-xs font-semibold" style={{ color: 'var(--brown-soft)' }}>
-            {canSync
+            {isProposed
+              ? 'This is a draft plan, not a live performance archive. Manual planning remains available; live sync unlocks after owner confirmation.'
+              : canSync
               ? `Click "Sync Shopify Sales" or "Sync Omnisend Campaigns" above to load live ${storeScope} metrics for ${seasonName}.`
               : `Historical campaign archives for ${storeScope} will appear here once synced.`}
           </p>
@@ -511,11 +530,15 @@ export default function PastView({
                         {year}
                       </h3>
 
-                      {snap?.data_source === 'seed' && (
+                      {snap && (snap.data_source === 'live' ? (
+                        <span className="rounded-full bg-[#ebfbf3] px-2.5 py-1 text-[10px] font-black uppercase text-[#227547]">
+                          Live Shopify sync
+                        </span>
+                      ) : (
                         <span className="rounded-full bg-[#fff1d4] px-2.5 py-1 text-[10px] font-black uppercase text-[#805c20]">
                           Seed / demo snapshot — not live
                         </span>
-                      )}
+                      ))}
 
                       {snap?.is_best_year && (
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-300 px-3 py-1 text-xs font-black uppercase tracking-wide text-amber-950 shadow-sm">
@@ -719,6 +742,11 @@ export default function PastView({
                                 style={{ color: 'var(--brown)' }}
                               >
                                 {camp.title}
+                              </p>
+                              <p className="mt-1 text-[10px] font-extrabold uppercase tracking-wide text-[#227547]">
+                                {camp.data_source === 'live'
+                                  ? 'Live Omnisend sync'
+                                  : 'Saved entry — not live synced'}
                               </p>
                               <p
                                 className="mt-0.5 line-clamp-2 text-xs"

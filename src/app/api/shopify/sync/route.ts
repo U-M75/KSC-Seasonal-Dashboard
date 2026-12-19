@@ -6,6 +6,7 @@ import {
   resolveShopifyConfig,
 } from '@/lib/integrations';
 import { runShopifyGraphql } from '@/lib/shopifyAdmin';
+import type { ShopifyGraphqlResult } from '@/lib/shopifyAdmin';
 import { requireApiAuth } from '@/lib/routeAuth';
 import { loadDashboardData, upsertDiscountCodes, upsertSnapshot } from '@/lib/store';
 import { Season, StoreScope } from '@/lib/types';
@@ -99,8 +100,15 @@ export async function POST(request: NextRequest) {
     if (!auth.ok) return auth.response;
 
     // Server-owned configuration only. body.domain and body.token are ignored.
-    const config = resolveShopifyConfig(requestedScope);
+    let config = resolveShopifyConfig(requestedScope);
     const scopeSuffix = requestedScope.toUpperCase();
+    let versionWarning: string | null = null;
+    const trackApiVersion = (result: ShopifyGraphqlResult) => {
+      if (result.versionWarning) versionWarning = result.versionWarning;
+      if (result.apiVersion && result.apiVersion !== config.apiVersion) {
+        config = { ...config, apiVersion: result.apiVersion };
+      }
+    };
     if (!config.domain || !config.directToken) {
       return NextResponse.json(
         {
@@ -171,8 +179,10 @@ export async function POST(request: NextRequest) {
             }
           }
         }`,
-        { after, search: orderSearch }
+        { after, search: orderSearch },
+        { allowVersionFallback: true }
       );
+      trackApiVersion(result);
       if (!result.ok || !result.data) {
         return NextResponse.json(
           {
@@ -400,6 +410,8 @@ export async function POST(request: NextRequest) {
       year: targetSeason.year,
       shopName: String(shop.name || config.domain),
       shopDomain: config.domain,
+      apiVersion: config.apiVersion,
+      versionWarning,
       shopTimezone: String(shop.ianaTimezone || 'America/Los_Angeles'),
       currency,
       salesBasis: snapshotPayload.sales_basis,
@@ -415,7 +427,7 @@ export async function POST(request: NextRequest) {
       existingDiscountCodesPreserved: observedCodes.length - newObservedCodes.length,
       priorYearComparisonAvailable: priorAvailable,
       bestYearComparisonAvailable: bestAvailable,
-      message: `Synced ${orderRows.length} orders for ${requestedScope} ${seasonSlug} ${targetSeason.year}: ${money(grossOrderValue, currency)} gross order value before refunds (not net sales). ${comparisonNote}. Inserted ${newObservedCodes.length} new observed code(s); preserved ${observedCodes.length - newObservedCodes.length} existing code rule(s).`,
+      message: `Synced ${orderRows.length} orders for ${requestedScope} ${seasonSlug} ${targetSeason.year}: ${money(grossOrderValue, currency)} gross order value before refunds (not net sales). ${comparisonNote}. Inserted ${newObservedCodes.length} new observed code(s); preserved ${observedCodes.length - newObservedCodes.length} existing code rule(s).${versionWarning ? ` ${versionWarning}` : ''}`,
     });
   } catch (error) {
     return NextResponse.json(

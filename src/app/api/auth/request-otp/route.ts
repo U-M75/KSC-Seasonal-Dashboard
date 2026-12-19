@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { createOtpChallengeToken, EMAIL_REGEX, getLatestOtpRequestAt } from '@/lib/auth';
 import { getAppUsersWithStatus, isAllowedUser } from '@/lib/appUsers';
-import { deleteSlackOtpMessage, getSeasonalSlackBotToken } from '@/lib/slackAuth';
+import { buildSlackOtpMessage, deleteSlackOtpMessage, getSeasonalSlackBotToken } from '@/lib/slackAuth';
 
 export const dynamic = 'force-dynamic';
 
@@ -120,15 +120,7 @@ export async function POST(req: NextRequest) {
       null;
 
     const code = Math.floor(100000 + crypto.randomInt(900000)).toString();
-    const formattedCode = `${code.slice(0, 3)} ${code.slice(3)}`;
-
-    const dmText = [
-      'Your Seasonal Operations Hub sign-in code:',
-      '',
-      formattedCode,
-      '',
-      "Expires in 10 minutes. If you didn't ask for this, ignore it and please contact the app developer.",
-    ].join('\n');
+    const dmText = buildSlackOtpMessage({ code, purpose: 'signin' });
 
     const openRes = await fetch(`${SLACK_API_BASE}/conversations.open`, {
       method: 'POST',

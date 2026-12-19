@@ -1828,8 +1828,8 @@ function buildCompleteSeedPayload(): DashboardPayload {
             id: `chk-${sRow.id}-proposed`,
             season_id: sRow.id,
             team: 'inventory',
-            item_label: 'Confirm Lunar Year dates, scope and year-round Active SKU list',
-            sku_or_target: 'MANUAL-SKU-REQUIRED',
+            item_label: 'Lunar Year draft — select real SKUs and confirm stock',
+            sku_or_target: '',
             stock_level: null,
             sku_health: 'action_needed',
             sellout_risk_date: null,
@@ -1840,7 +1840,7 @@ function buildCompleteSeedPayload(): DashboardPayload {
             store_scope: 'KSC',
             target_status: 'active',
             task_type: 'sku_status',
-            comments: 'Proposed planner only. Select real Shopify variants and confirm stock; do not draft seasonal products.',
+            comments: 'Draft task only — no Shopify change has been made. Select a real variant or enter a SKU, then confirm stock manually.',
           });
         }
         continue;

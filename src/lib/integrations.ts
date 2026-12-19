@@ -65,7 +65,8 @@ export function resolveShopifyConfig(storeScope?: unknown): ShopifyStoreConfig {
   const scope = requireStoreScope(storeScope);
   // Shopify's official versioning page listed 2026-10 as latest stable on
   // 2026-12-18. Deployments can pin another currently supported version.
-  const apiVersion = String(process.env.SHOPIFY_API_VERSION || '2026-10').trim();
+  const configuredApiVersion = String(process.env.SHOPIFY_API_VERSION || '').trim();
+  const apiVersion = configuredApiVersion || '2026-10';
   const domainMap: Record<StoreScope, string | undefined> = {
     KSC: process.env.SHOPIFY_STORE_DOMAIN_KSC,
     Jellyland: process.env.SHOPIFY_STORE_DOMAIN_JELLYLAND,

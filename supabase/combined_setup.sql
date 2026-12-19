@@ -859,13 +859,32 @@ FROM public.seasons
 WHERE slug = 'lunar-year' AND year = 2027 AND store_scope = 'KSC'
 ON CONFLICT (season_id, asset_type, title) DO NOTHING;
 
+-- Clean only the untouched placeholder inserted by the earlier revision. Real
+-- user edits are preserved; the application also normalizes this legacy row for display.
+UPDATE public.season_team_checklists AS checklist
+SET item_label = 'Lunar Year draft — select real SKUs and confirm stock',
+    sku_or_target = '',
+    comments = 'Draft task only — no Shopify change has been made. Select a real variant or enter a SKU, then confirm stock manually.'
+FROM public.seasons AS season
+WHERE season.id = checklist.season_id
+  AND season.slug = 'lunar-year' AND season.year = 2027 AND season.store_scope = 'KSC'
+  AND checklist.team = 'inventory'
+  AND checklist.item_label = 'Confirm Lunar Year dates, scope and year-round Active SKU list'
+  AND checklist.sku_or_target = 'MANUAL-SKU-REQUIRED'
+  AND checklist.comments = 'Proposed planner only. Select real Shopify variants and confirm stock; do not draft seasonal products.'
+  AND NOT EXISTS (
+    SELECT 1 FROM public.season_team_checklists AS target
+    WHERE target.season_id = checklist.season_id AND target.team = checklist.team
+      AND target.item_label = 'Lunar Year draft — select real SKUs and confirm stock'
+  );
+
 INSERT INTO public.season_team_checklists (
   season_id, team, item_label, sku_or_target, stock_level, sku_health,
   go_live_at_pt, takedown_at_pt, store_scope, target_status, task_type, comments
 )
-SELECT id, 'inventory', 'Confirm Lunar Year dates, scope and year-round Active SKU list', 'MANUAL-SKU-REQUIRED',
+SELECT id, 'inventory', 'Lunar Year draft — select real SKUs and confirm stock', '',
        NULL, 'action_needed', start_at_pt, end_at_pt, 'KSC', 'active', 'sku_status',
-       'Proposed planner only. Select real Shopify variants and confirm stock; do not draft seasonal products.'
+       'Draft task only — no Shopify change has been made. Select a real variant or enter a SKU, then confirm stock manually.'
 FROM public.seasons
 WHERE slug = 'lunar-year' AND year = 2027 AND store_scope = 'KSC'
 ON CONFLICT (season_id, team, item_label) DO NOTHING;

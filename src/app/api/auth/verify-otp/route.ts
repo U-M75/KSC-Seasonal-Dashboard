@@ -6,7 +6,7 @@ import {
   verifyOtpChallengeToken,
 } from '@/lib/auth';
 import { isAllowedUser, resolveAppUserAccess } from '@/lib/appUsers';
-import { deleteSlackOtpMessage } from '@/lib/slackAuth';
+import { markSlackOtpMessageUsed } from '@/lib/slackAuth';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,16 +57,16 @@ export async function POST(req: NextRequest) {
       avatar: access.avatar || verification.payload.avatar || null,
     };
 
-    // Consume the code and remove the original Slack DM before creating a session.
-    // No second "code used" message is posted, so no OTP remains visible in Slack.
-    const cleanup = await deleteSlackOtpMessage(verification.payload);
-    if (!cleanup.ok) {
+    // Keep the Slack DM, but replace its PIN before creating a session. The raw
+    // code is never needed for this update and is never written to a log.
+    const marker = await markSlackOtpMessageUsed(verification.payload);
+    if (!marker.ok) {
       return NextResponse.json(
         {
           ok: false,
           error:
-            cleanup.error ||
-            'The code was verified but its Slack message could not be removed. Please contact the app developer and request a new code.',
+            marker.error ||
+            'The code was verified but its Slack PIN could not be marked as used. No session was created; please contact the app developer.',
         },
         { status: 500 }
       );

@@ -107,8 +107,8 @@ export default function Sidebar({
     : dataSource === 'local-fallback'
     ? 'DEMO / LOCAL FALLBACK — NOT LIVE'
     : hasLiveIntegrationData
-    ? 'SAVED DATA · INCLUDES LIVE SYNC ROWS'
-    : 'SAVED SEED / MANUAL DATA — NOT LIVE VERIFIED';
+    ? 'SAVED DATA · LIVE ROWS LABELED'
+    : 'SAVED DATA · NO LIVE ROWS LABELED';
   const configLabel = (configured: boolean) =>
     integrations.length === 0
       ? 'status unavailable'
@@ -183,14 +183,14 @@ export default function Sidebar({
         <p className="m-0">Omnisend: {configLabel(omnisendConfigured)}</p>
       </div>
       <p className="mb-0 mt-1.5 text-[9px] leading-tight" style={{ color: '#8D847E' }}>
-        Config presence is not a live connection test. Credentials stay server-only.
+        Config only — not a connection test. Credentials stay server-only.
       </p>
     </div>
   );
 
   const renderClocks = () => (
     <div
-      className="mt-3 w-full rounded-xl border p-2.5 text-[11px]"
+      className="sidebar-clock mt-2 w-full rounded-xl border p-2 text-[11px]"
       style={{ background: 'var(--card)', borderColor: 'var(--line)' }}
     >
       <div
@@ -216,7 +216,7 @@ export default function Sidebar({
 
   const renderUserSection = () =>
     user && (
-      <div className="mt-auto border-t pt-3" style={{ borderColor: '#F3E8EC' }}>
+      <div className="sidebar-user-section mt-auto border-t pt-2" style={{ borderColor: '#F3E8EC' }}>
         <div className="mb-2.5 flex items-center gap-2.5">
           <div
             className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-full text-xs font-black text-white"
@@ -338,12 +338,12 @@ export default function Sidebar({
         />
       )}
       <aside
-        className="fixed bottom-0 left-0 top-0 z-[9999] flex w-[min(310px,86vw)] flex-col overflow-y-auto bg-white p-4 shadow-2xl transition-transform duration-300 lg:hidden"
+        className="fixed bottom-0 left-0 top-0 z-[9999] flex w-[min(310px,86vw)] flex-col overflow-hidden bg-white p-4 shadow-2xl transition-transform duration-300 lg:hidden"
         style={{
           transform: mobileMenuOpen ? 'translateX(0)' : 'translateX(-100%)',
         }}
       >
-        <div className="relative pt-2 pb-1">
+        <div className="sidebar-brand-header relative shrink-0 pt-1 pb-1">
           <button
             type="button"
             onClick={() => setMobileMenuOpen(false)}
@@ -356,7 +356,7 @@ export default function Sidebar({
           <img
             src="/ksc-logo.png"
             alt="Kawaii Slime Company"
-            className="mx-auto block w-full max-w-[200px] py-2 object-contain"
+            className="sidebar-logo mx-auto block w-full max-w-[200px] py-1 object-contain"
           />
         </div>
 
@@ -374,19 +374,21 @@ export default function Sidebar({
           </span>
         </div>
 
-        {renderNavList()}
-        {renderWorkspaceStatus()}
-        {renderClocks()}
+        <div className="sidebar-scroll-content">
+          {renderNavList()}
+          {renderWorkspaceStatus()}
+          {renderClocks()}
+        </div>
         {renderUserSection()}
       </aside>
 
       {/* Desktop Fixed Sidebar (>= 1024px) */}
       <aside className="sidebar desktop-sidebar">
-        <div className="pt-2 pb-1 px-1">
+        <div className="sidebar-brand-header shrink-0 pt-1 pb-1 px-1">
           <img
             src="/ksc-logo.png"
             alt="Kawaii Slime Company"
-            className="mx-auto block w-full max-w-[210px] py-2 object-contain"
+            className="sidebar-logo mx-auto block w-full max-w-[210px] py-1 object-contain"
           />
           <div className="my-3 border-b border-[#F3D6DF]" />
           <div className="px-1 pb-1">
@@ -402,9 +404,11 @@ export default function Sidebar({
           </div>
         </div>
 
-        {renderNavList()}
-        {renderWorkspaceStatus()}
-        {renderClocks()}
+        <div className="sidebar-scroll-content">
+          {renderNavList()}
+          {renderWorkspaceStatus()}
+          {renderClocks()}
+        </div>
         {renderUserSection()}
       </aside>
     </>

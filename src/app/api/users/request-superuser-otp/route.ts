@@ -9,6 +9,7 @@ import {
 import { getAppUserByEmail } from '@/lib/appUsers';
 import { isSeasonalStoreScope } from '@/lib/permissions';
 import {
+  buildSlackOtpMessage,
   deleteSlackOtpMessage,
   getSeasonalSlackBotToken,
   sendSlackDirectMessage,
@@ -68,14 +69,11 @@ export async function POST(req: NextRequest) {
       );
     }
     const code = String(100000 + crypto.randomInt(900000));
-    const formattedCode = `${code.slice(0, 3)} ${code.slice(3)}`;
-    const messageText = [
-      `Your Seasonal Operations Hub Super User verification code (${targetEmail}):`,
-      '',
-      formattedCode,
-      '',
-      "Expires in 10 minutes. If you didn't ask for this, ignore it and please contact the app developer.",
-    ].join('\n');
+    const messageText = buildSlackOtpMessage({
+      code,
+      purpose: 'elevation',
+      targetEmail,
+    });
 
     let slackChannel: string | null = null;
     let slackMessageTs: string | null = null;

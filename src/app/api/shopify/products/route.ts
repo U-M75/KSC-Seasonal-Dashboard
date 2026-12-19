@@ -5,6 +5,7 @@ import {
   resolveShopifyConfig,
 } from '@/lib/integrations';
 import { runShopifyGraphql } from '@/lib/shopifyAdmin';
+import type { ShopifyGraphqlResult } from '@/lib/shopifyAdmin';
 import { requireApiAuth } from '@/lib/routeAuth';
 import { loadDashboardData } from '@/lib/store';
 
@@ -62,8 +63,15 @@ export async function GET(request: NextRequest) {
   const search = String(request.nextUrl.searchParams.get('search') || '')
     .trim()
     .slice(0, 100);
-  const config = resolveShopifyConfig(storeScope);
+  let config = resolveShopifyConfig(storeScope);
   const scopeSuffix = storeScope.toUpperCase();
+  let versionWarning: string | null = null;
+  const trackApiVersion = (result: ShopifyGraphqlResult) => {
+    if (result.versionWarning) versionWarning = result.versionWarning;
+    if (result.apiVersion && result.apiVersion !== config.apiVersion) {
+      config = { ...config, apiVersion: result.apiVersion };
+    }
+  };
 
   try {
     const data = await loadDashboardData(storeScope);
@@ -134,9 +142,16 @@ export async function GET(request: NextRequest) {
           });
         }
       }
-      const productOptions = Array.from(productMap.values()).filter((product) =>
-        `${product.title}`.toLowerCase().includes(search.toLowerCase())
-      );
+      const normalizedSearch = search.toLowerCase().replace(/^sku:\s*/i, '');
+      const productOptions = Array.from(productMap.values()).filter((product) => {
+        const searchable = [
+          product.title,
+          ...entries
+            .filter((entry) => entry.productId === product.id)
+            .map((entry) => entry.sku),
+        ].join(' ').toLowerCase();
+        return searchable.includes(normalizedSearch);
+      });
       return NextResponse.json({
         ok: true,
         mode: 'seeded-fallback',
@@ -182,8 +197,10 @@ export async function GET(request: NextRequest) {
               nodes { id title status }
             }
           }`,
-          { after, search: search || null }
+          { after, search: search || null },
+          { allowVersionFallback: true }
         );
+        trackApiVersion(result);
         if (!result.ok || !result.data) {
           return NextResponse.json(
             {
@@ -234,6 +251,7 @@ export async function GET(request: NextRequest) {
         storeScope,
         storeDomain: config.domain,
         apiVersion: config.apiVersion,
+        versionWarning,
         productOptions: filtered,
         totalProducts: filtered.length,
         paginationWarning: truncated
@@ -267,13 +285,15 @@ export async function GET(request: NextRequest) {
       let result = await runShopifyGraphql(config, makeQuery(includeInventory), {
         id: productId,
         after,
-      });
+      }, { allowVersionFallback: true });
+      trackApiVersion(result);
       if (!result.ok && result.accessDenied && includeInventory) {
         includeInventory = false;
         for (const variant of variants) variant.inventoryQuantity = null;
         inventoryWarning =
           'Inventory quantities unavailable; add read_inventory scope. SKU and price selection still work.';
-        result = await runShopifyGraphql(config, makeQuery(false), { id: productId, after });
+        result = await runShopifyGraphql(config, makeQuery(false), { id: productId, after }, { allowVersionFallback: true });
+        trackApiVersion(result);
       }
       if (!result.ok || !result.data) {
         return NextResponse.json(
@@ -350,6 +370,7 @@ export async function GET(request: NextRequest) {
       storeScope,
       storeDomain: config.domain,
       apiVersion: config.apiVersion,
+      versionWarning,
       product,
       variants: uniqueVariants,
       products: uniqueVariants,

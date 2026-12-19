@@ -65,21 +65,37 @@ const users = [
 ];
 
 const scopes = ['KSC', 'Jellyland', 'TKC'];
-const seasons = scopes.map((scope, index) => ({
-  id: `10000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
-  name: 'Pink Friday',
-  slug: 'pink-friday',
-  year: 2026,
-  store_scope: scope,
-  start_at_pt: '2026-11-27T08:00:00Z',
-  end_at_pt: '2026-12-01T07:59:59Z',
-  status: 'completed',
-  notes: `${scope}-ONLY-SEASON-FIXTURE`,
-  created_at: '2026-12-01T00:00:00Z',
-  updated_at: '2026-12-01T00:00:00Z',
-}));
+const seasons = [
+  ...scopes.map((scope, index) => ({
+    id: `10000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+    name: 'Pink Friday',
+    slug: 'pink-friday',
+    year: 2026,
+    store_scope: scope,
+    start_at_pt: '2026-11-27T08:00:00Z',
+    end_at_pt: '2026-12-01T07:59:59Z',
+    status: 'completed',
+    notes: `${scope}-ONLY-SEASON-FIXTURE`,
+    created_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-01T00:00:00Z',
+  })),
+  {
+    id: '10000000-0000-4000-8000-000000000004',
+    name: 'Lunar Year',
+    slug: 'lunar-year',
+    year: 2027,
+    store_scope: 'KSC',
+    start_at_pt: '2027-02-06T08:00:00Z',
+    end_at_pt: '2027-02-21T07:59:59Z',
+    status: 'draft',
+    notes: 'KSC-LUNAR-DRAFT-FIXTURE',
+    created_at: '2026-12-18T00:00:00Z',
+    updated_at: '2026-12-18T00:00:00Z',
+  },
+];
 const rowsFor = (table, scope) => {
-  const season = seasons.find((row) => row.store_scope === scope);
+  const season = seasons.find((row) => row.store_scope === scope && row.slug === 'pink-friday');
+  const lunarSeason = seasons.find((row) => row.store_scope === scope && row.slug === 'lunar-year');
   const base = { id: `${table}-${scope}`, season_id: season.id, store_scope: scope };
   switch (table) {
     case 'season_past_snapshots':
@@ -109,7 +125,22 @@ const rowsFor = (table, scope) => {
         generation_mode: 'curated',
       }];
     case 'season_team_checklists':
-      return [{ ...base, team: 'inventory', item_label: `${scope} checklist`, sku_or_target: 'LOCAL-FIXTURE', completed: false, verified_by: null }];
+      return [
+        { ...base, team: 'inventory', item_label: `${scope} checklist`, sku_or_target: 'LOCAL-FIXTURE', completed: false, verified_by: null },
+        ...(lunarSeason ? [{
+          ...base,
+          id: `season_team_checklists-${scope}-LUNAR`,
+          season_id: lunarSeason.id,
+          team: 'inventory',
+          item_label: 'Confirm Lunar Year dates, scope and year-round Active SKU list',
+          sku_or_target: 'MANUAL-SKU-REQUIRED',
+          comments: 'Proposed planner only. Select real Shopify variants and confirm stock; do not draft seasonal products.',
+          target_status: 'active',
+          task_type: 'sku_status',
+          completed: false,
+          verified_by: null,
+        }] : []),
+      ];
     case 'season_discount_codes':
       return [{ ...base, code: `CODE-${scope}`, discount_type: 'manual', value_label: 'Fixture', starts_at_pt: season.start_at_pt, ends_at_pt: season.end_at_pt }];
     default:

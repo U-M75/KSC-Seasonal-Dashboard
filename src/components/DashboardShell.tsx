@@ -16,7 +16,11 @@ import {
   SeasonPastSnapshot,
   StoreScope,
 } from '@/lib/types';
-import { formatLasVegasPT, getSeasonWindowEndExclusiveMs } from '@/lib/timezone';
+import { formatLasVegasPT } from '@/lib/timezone';
+import {
+  isProposedLunarSeason,
+  isSeasonOpenForForwardView,
+} from '@/lib/season-rules';
 import Sidebar from './Sidebar';
 import LoginScreen from './LoginScreen';
 import PastView from './PastView';
@@ -380,17 +384,13 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
   const forwardSeason = useMemo(() => {
     if (!data?.seasons?.length) return null;
     const now = Date.now();
-    const isLiveOrUpcoming = (season: { end_at_pt: string }) =>
-      getSeasonWindowEndExclusiveMs(season.end_at_pt) > now;
-    if (activeSeason && isLiveOrUpcoming(activeSeason)) return activeSeason;
-    const scoped = data.seasons.filter(
-      (season) => season.store_scope === storeScope && isLiveOrUpcoming(season)
+    if (activeSeason && isSeasonOpenForForwardView(activeSeason, now)) return activeSeason;
+    const pool = data.seasons.filter(
+      (season) =>
+        season.store_scope === storeScope && isSeasonOpenForForwardView(season, now)
     );
-    const pool = scoped;
     return (
-      pool.find(
-        (season) => new Date(season.start_at_pt).getTime() <= now && isLiveOrUpcoming(season)
-      ) ||
+      pool.find((season) => new Date(season.start_at_pt).getTime() <= now) ||
       [...pool].sort(
         (a, b) => new Date(a.start_at_pt).getTime() - new Date(b.start_at_pt).getTime()
       )[0] ||
@@ -409,9 +409,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
     );
     return scoped
       .filter((season) =>
-        activeTab === 'forward'
-          ? getSeasonWindowEndExclusiveMs(season.end_at_pt) > Date.now()
-          : true
+        activeTab === 'forward' ? isSeasonOpenForForwardView(season) : true
       )
       .sort((a, b) => b.year - a.year);
   }, [activeTab, data?.seasons, displayedSeasonName, storeScope]);
@@ -424,7 +422,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
           (season) =>
             season.name === name &&
             season.store_scope === storeScope &&
-            getSeasonWindowEndExclusiveMs(season.end_at_pt) > Date.now()
+            isSeasonOpenForForwardView(season)
         );
       }),
     [activeTab, data?.seasons, storeScope]
@@ -436,7 +434,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
     const scopeSpecific = allForName.filter((s) => s.store_scope === storeScope);
     const scopedPool = scopeSpecific;
     const pool = activeTab === 'forward'
-      ? scopedPool.filter((s) => getSeasonWindowEndExclusiveMs(s.end_at_pt) > Date.now())
+      ? scopedPool.filter((season) => isSeasonOpenForForwardView(season))
       : scopedPool;
     const candidates = [...pool].sort((a, b) => {
       if (name === 'Pink Friday') {
@@ -699,8 +697,8 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
             {data.source === 'local-fallback'
               ? 'DEMO / LOCAL FALLBACK — NOT LIVE. Metrics, artwork, approvals and verification labels on this screen are demonstration data.'
               : hasLiveIntegrationData
-              ? 'MIXED SAVED DATA — only rows explicitly marked live came from integration syncs. Seed/manual rows and older verification labels are not independently re-verified.'
-              : 'SAVED SEED / MANUAL DATA — NOT LIVE VERIFIED. Saved metrics, approvals and verification labels are not evidence of a current live connection test.'}
+              ? 'SAVED WORKSPACE DATA · Live Shopify/Omnisend rows are labeled individually. Other saved entries and older approvals are not a current connection test.'
+              : 'SAVED WORKSPACE DATA · No live-synced Shopify/Omnisend rows are labeled in this view. Saved entries and approvals are not live connection tests.'}
           </div>
         )}
 
@@ -710,6 +708,17 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
             <div className="flex flex-wrap items-center gap-2">
               {visibleSeasonNames.map((name) => {
                 const isSelected = displayedSeasonName === name;
+                const forwardYear = activeTab === 'forward'
+                  ? (data?.seasons || [])
+                      .filter((season) =>
+                        season.name === name &&
+                        season.store_scope === storeScope &&
+                        isSeasonOpenForForwardView(season)
+                      )
+                      .sort((a, b) =>
+                        new Date(a.start_at_pt).getTime() - new Date(b.start_at_pt).getTime()
+                      )[0]?.year
+                  : null;
                 return (
                   <button
                     key={name}
@@ -722,7 +731,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
                       boxShadow: isSelected ? '0 4px 12px rgba(244, 143, 177, 0.28)' : 'none',
                     }}
                   >
-                    {name}
+                    {name}{forwardYear ? ` ${forwardYear}` : ''}
                   </button>
                 );
               })}
@@ -875,6 +884,7 @@ export default function DashboardShell({ initialAuth, initialBrands }: Dashboard
                 seasonSlug={activeSeason.slug}
                 seasonName={activeSeason.name}
                 seasonYear={activeSeason.year}
+                isProposed={isProposedLunarSeason(activeSeason)}
                 snapshots={data.snapshots}
                 campaigns={data.campaigns}
                 onRefreshData={refreshActiveStore}

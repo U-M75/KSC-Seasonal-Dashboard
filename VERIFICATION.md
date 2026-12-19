@@ -2,144 +2,116 @@
 
 **Date:** 2026-12-18  
 **Application runtime:** Node.js 22.14.0, Next.js 15.5.31, ESLint 9.39.5  
-**Scope:** local source, optimized production server, local capturing Supabase fixture, embedded PostgreSQL, and Chromium. No hosted project or live provider account was used.
-
-## Existing-environment compatibility revision
-
-- **No new Vercel variable or Supabase project is required.** Current direct environment names were compared with original commit `dfd2f71`; there are no additions. The dynamic website-scoped Shopify/Omnisend names were also present originally.
-- Slack again reads the original **`SLACK_BOT_TOKEN`** variable. Its value should be updated to the dedicated Seasonal Dashboard app token; no replacement variable is needed.
-- Existing Supabase URL/key variables are unchanged. The **existing database** must still run `20261218000000_seasonal_qc.sql` once; current code cannot run against the unmigrated old schema that produced the missing-column error.
-- Added advanced environment lookups were removed. Defaults apply without creating additional variables, and the setup template contains only original names.
-- Post-revision verification passed: **17/17 library tests**, typecheck, **0 errors/16 warnings**, optimized build, **45/45 signed routes**, and **8/8 Chromium checks**. A safe status GET using only the original Slack variables and dummy local values returned `configured: true`; it made no external Slack request and sent no message.
+**Scope:** final local source, optimized production server, local capturing Supabase fixture, embedded PostgreSQL 17.12, and Chromium. No hosted Supabase project or live provider account was used.
 
 ## Final result summary
 
-| Check | Result |
+| Check | Final result |
 | --- | --- |
-| Clean dependency install | Passed; 407 packages installed with `npm ci` |
+| Library boundary/regression tests | **21/21 passed** |
+| TypeScript | `npx tsc --noEmit --incremental false --pretty false`: **exit 0** |
+| ESLint | **0 errors, 16 warnings** |
 | Dependency audit | `npm audit --audit-level=high`: **0 vulnerabilities** |
-| Library boundaries | **17/17 passed** |
-| TypeScript | `npx tsc --noEmit --incremental false`: **passed** |
-| ESLint CLI | **0 errors, 16 warnings** |
 | Optimized production build | **Passed**, including lint and type validation |
 | Signed production HTTP authorization/routes | **45/45 passed** |
-| Credential-stripped local-demo HTTP routes | **41/41 passed earlier** on Next 15.5.31; not rerun after the existing-environment revision |
-| Signed optimized-production Chromium | **8/8 checks passed**, no page/console errors |
-| Combined SQL regeneration | **Byte-identical** |
-| Fresh/upgraded campaign-row audit | **Passed**: 25 fresh rows, 26 upgraded-legacy rows |
-| Diff/credential/artifact audit | **Passed**; generated artifacts excluded from delivery |
+| Signed optimized-production Chromium | **12/12 checks passed**, `PAGE_CONSOLE_ERRORS []` |
+| Combined SQL regeneration | **Byte-identical** before/after `npm run build:sql` |
+| Embedded PostgreSQL rehearsals | **Passed** for combined/repeat/preservation, behavior, campaign RPC/rollback, legacy, Lunar cleanup, and campaign-row audit |
+| Final combined SQL SHA-256 | `eaa45096b5b759451a934f6edc5fb714c2c58de4102cb025135f3bf4c535096f` |
 
-The 16 lint warnings are the existing two React hook-dependency warnings and fourteen `<img>` optimization warnings. They are not lint failures. The production build was also run with a 512 MB Node heap in the approximately 2 GB, no-swap validation sandbox; that flag is a sandbox accommodation, not an application requirement.
+The 16 lint warnings are two React hook-dependency warnings and fourteen `<img>` optimization warnings. They are not lint failures. The build used a 768 MB Node heap in the validation sandbox; that flag is not an application requirement.
 
-## Dependency and static verification
+An earlier clean dependency install passed with 407 packages. The final correction batch changed source, tests, SQL documentation, and verification fixtures, not the dependency set; the final audit and build used the installed Node 22 toolchain.
 
-The final real workspace was installed cleanly on Node 22.14.0. Runtime inspection confirmed:
+## Correction-specific evidence
 
-- `next@15.5.31`
-- `eslint@9.39.5`
-- `eslint-config-next@15.5.31`
-- direct and Next-deduped `postcss@8.5.35`
+- **Used sign-in/elevation PIN:** `slackAuth.ts` builds a replacement DM containing exactly **“This PIN has been used.”** in the PIN’s place. Sign-in and elevation routes call `markSlackOtpMessageUsed` before creating a session/applying a change. The mocked library test confirmed one `chat.update` call, preserved the heading, removed the raw six-digit PIN, and did not call `chat.delete` on the successful path. Unused-message `chat.delete` remains only for challenge-setup failure cleanup. No real Slack message was sent.
+- **Data provenance:** UI copy distinguishes provider-live rows, seed/demo rows, and saved manual instructions. Shopify lookup metadata does not relabel a manually saved checklist task as a live sync. Blank credentials produce an unconfigured/archived-response label rather than live evidence.
+- **Forward View:** the fixture contains expired Pink Friday 2026 and future draft Lunar Year 2027. Chromium confirmed that Pink Friday has no visible Forward season button while Lunar remains available. The selection/filter paths use a valid future exclusive end and exclude `completed` seasons; historical archive rows are not deleted.
+- **Proposed Lunar Year:** Chromium confirmed concise draft messaging and disabled/absent live-sync controls in Past View. Live sync, AI, approvals, and live verification remain guarded. The exact legacy checklist placeholder is normalized in the fixture/display and SQL cleanup; a real manual task was preserved in the PostgreSQL rehearsal.
+- **Inventory/Web tasks:** Chromium confirmed 40 px search-input padding, product loading, variant loading, manual `sku:MANUAL-999` lookup, and a manual task payload with `sku_or_target: MANUAL-999`, null product/variant identity, KSC scope, and the Active plan. Shopify responses and the checklist POST were mocked for this browser check; this is not proof of live Shopify or hosted persistence.
+- **Sidebar:** at a 1440×700 desktop viewport and a 390×700 mobile viewport, Profile was fully within the viewport without scrolling the navigation area. Log Out is in the same fixed bottom section. The mobile drawer was measured after its slide transition completed.
+- **Shopify API version:** the mocked client test started with existing `SHOPIFY_API_VERSION=2025-10`, received `X-Shopify-API-Version: 2026-01`, and confirmed one read-only retry to `2026-01` with a warning. A mutation with the fallback option explicitly enabled still made only one request and returned the mismatch error. The source default is `2026-10`; the deployment’s existing variable must be checked and updated if retired. No authorized live Shopify request was made.
 
-The scoped npm override applies PostCSS 8.5.35 to Next. `package-lock.json` is included so deployment can use `npm ci`.
+Shopify versioning reference: <https://shopify.dev/docs/api/usage/versioning>. Documentation and mocks do not prove the hosted account’s supported version, token scopes, or production behavior.
 
-Final commands and outcomes:
+## Existing-environment compatibility
+
+- **No newly named Vercel variable or new Supabase project is required.** The app continues to use the existing Supabase URL/key names and existing `SLACK_BOT_TOKEN`, `SLACK_CHANNEL_ID`, scoped `SHOPIFY_*`/`OMNISEND_*`, `ANTHROPIC_API_KEY`, `SHOPIFY_API_VERSION`, `SESSION_SECRET`, `OTP_SECRET`, and `STAGING_MODE` names.
+- The rejected names `SEASONAL_SLACK_BOT_TOKEN`, `ANTHROPIC_MODEL`, `OMNISEND_API_VERSION`, `OMNISEND_MAX_EMAILS_PER_SEASON`, and `OMNISEND_REPORT_CACHE_TTL_MINUTES` are not used by the application.
+- The existing database must run `supabase/migrations/20261218000000_seasonal_qc.sql` once after backup/review. Do not run the fresh `combined_setup.sql` over an existing production database. Hosted migration state has not been independently verified.
+
+## Final commands and outcomes
 
 ```text
-npm run test:lib                              17 tests, 17 pass, 0 fail
-npm run lint                                  0 errors, 16 warnings
+npm run test:lib                              21 tests, 21 pass, 0 fail
 npx tsc --noEmit --incremental false          exit 0
+npm run lint                                  0 errors, 16 warnings
 npm run build:sql                             regenerated successfully
 sha256 before/after build:sql                 identical
 npm audit --audit-level=high                  found 0 vulnerabilities
-NODE_OPTIONS=--max-old-space-size=512 npm run build
+NODE_OPTIONS=--max-old-space-size=768 npm run build
                                                    exit 0
+node tests/auth-route-smoke.mjs               45 OK checks, exit 0
+node tests/production-browser-smoke.mjs       12 OK checks, exit 0
 ```
 
-Combined SQL SHA-256 after regeneration:
+The HTTP and Chromium suites ran against `next start` on the final optimized build with `tests/mock-supabase.mjs` as a local-only capturing PostgREST fixture. The server used real HMAC-signed session cookies and dummy local-only configuration; production demo bypass was disabled. Never point these suites at hosted Supabase or production.
 
-```text
-2c490c6e39897de0482da6a0a1d6f270e7fad8f058c5dd8d1756c5e745aea8b4
-```
+### Signed HTTP coverage
 
-## Signed optimized-production HTTP suite
+The 45 checks covered anonymous/inactive/bad-signature rejection, current database role/scope/tabs winning over forged claims, KSC/TKC/global isolation, tab-filtered payloads, scoped user administration and elevation requirements, read-only mutation denial, Claude field-level permissions and approval binding, Shopify/Omnisend permission enforcement, Teams reminder evidence, and scoped Slack directory/status behavior.
 
-`tests/auth-route-smoke.mjs` ran against `next start` on the final optimized build, with `tests/mock-supabase.mjs` as a local-only capturing PostgREST fixture. The server used real HMAC-signed session cookies and dummy local-only configuration; production demo bypass was disabled.
+The fixture does not persist or forward data. These checks prove application authorization behavior against that fixture, not hosted Supabase RLS/persistence or Slack delivery.
 
-**Result: 45 `OK` checks, exit 0.** Coverage included:
+### Chromium coverage
 
-- anonymous, inactive-user, bad-signature, and bearer-secret rejection;
-- current database role/scope/tabs winning over forged admin cookie claims;
-- KSC/TKC/global scope isolation at query time and in server-rendered HTML;
-- Past/Forward/Claude/Teams payload boundaries and integration-metadata scoping;
-- scoped/global user lists, legacy permission aliases, and elevation-OTP requirements;
-- read-only mutation denial and out-of-scope user mutation denial;
-- Claude field-level permissions, stored prompt approval, revocation, actor/hash binding, and no persistence mutation on denial;
-- Shopify/Omnisend Past-tab and permission enforcement;
-- Teams reminder permission denial;
-- **zero-open Teams reminder returning 409 even when the browser claimed 999 open items**;
-- an open-team control proceeding to the expected local “Slack unconfigured” response, proving the zero-open guard is not a blanket block;
-- scoped/global Slack directory behavior and website-scoped Slack status.
+The 12 checks covered:
 
-The mock does not persist or forward data. These checks prove application authorization behavior against the fixture, not hosted Supabase RLS/persistence or Slack delivery.
+1. Signed global-admin HTML and KSC/TKC fixture isolation.
+2. Forward View hiding expired Pink Friday and showing the future Lunar draft.
+3. Proposed Lunar Past View locking live sync.
+4. Teams navigation, website isolation, and safe legacy Lunar placeholder display.
+5. Shopify search padding, product/variant loading, manual SKU lookup, and manual task payload.
+6. Claude navigation and website isolation.
+7. Global User Access rendering and workspace directory.
+8. Global KSC/TKC brand switching.
+9. Desktop Profile visibility at 700 px height.
+10. Mobile Profile visibility at 390×700 after the drawer transition.
+11. Mobile navigation with `document.scrollWidth === window.innerWidth === 390`.
+12. Scoped-admin brand controls and user-list isolation.
 
-## Credential-stripped demo HTTP suite
+No page or console errors were recorded. Rendered Forward View, Teams, and sidebar screenshots were also inspected during the run.
 
-`tests/route-smoke.mjs` passed **41/41 checks** on Next 15.5.31 using the explicit local demo identity and in-memory store. Coverage included dashboard scope metadata, integration year validation, checklist variant/manual associations, session-owned completion, artwork signatures/attestations/version increments, saved-evidence Slack guards, proposed Lunar mutation guards, and curated Claude generation/adoption/prompt-version behavior.
+## PostgreSQL verification
 
-This run used `next dev`, because production intentionally disables demo bypass. The later existing-environment revision changed Slack variable lookup and removed added advanced environment lookups. The optimized build, signed production routes, and Chromium suites were rerun afterward; this resource-limited dev-only demo suite was **not** rerun after that revision.
+Final embedded-postgreSQL runs passed:
 
-## Signed optimized-production Chromium suite
-
-The delivered `tests/production-browser-smoke.mjs` ran against the same final optimized server and local fixture. **All eight checks passed with `PAGE_CONSOLE_ERRORS []`:**
-
-1. Global-admin production HTML with visible KSC snapshot/guardrail fixtures and no visible TKC snapshot fixture.
-2. Forward View navigation and the expected empty state for the fixture’s expired season.
-3. Teams navigation and website isolation.
-4. Claude navigation and website isolation.
-5. Global User Access rendering and workspace directory.
-6. Global KSC/TKC brand switching.
-7. Mobile navigation at 390 px with `document.scrollWidth === window.innerWidth === 390`.
-8. Scoped-admin brand controls and user-list isolation.
-
-Earlier Next 15 dev-browser attempts were not counted as full passes: one initial page request took about 303 seconds under memory pressure; another passed initial/Forward/Teams/Claude checks before a roughly 463-second compile stalled User Access. The final optimized production runs avoided dev compilation and completed successfully. Earlier pre-upgrade Chromium coverage also exercised local-demo Forward/Teams/Claude content, User Access, brand switching, and mobile navigation, but it is not represented as final Next 15 evidence.
-
-## PostgreSQL and campaign-row verification
-
-Embedded **PostgreSQL 17.12** rehearsals completed for:
-
-- fresh combined setup;
-- repeated combined setup;
-- standalone legacy setup;
-- legacy upgrade with preservation checks.
-
-Preservation rehearsals retained representative manual values including `Changed Admin`, admin scope `KSC`, Lunar `in_progress` / `OWNER CONFIRMED`, snapshot `123456.00`, manual campaign scope `TKC`, Draft checklist status, `policies: '0'`, and `backfill_markers: '6'`. The standalone legacy baseline contained 28 seasons, 18 snapshots, 26 campaigns, one Draft, and zero policies.
-
-A final row-level audit reran the fresh combined path and the legacy-plus-QC-plus-current-seed path. It verified:
-
-| Path | Campaign rows | Scope/source |
-| --- | ---: | --- |
-| Fresh combined setup | 25 | 25 KSC / `seed` |
-| Upgraded legacy path | 26 | 26 KSC / `seed` |
-
-The intentional **25-versus-26** difference was preserved; the legacy generic Cyber Monday row was not blindly deleted. Every campaign had an exact slug/year/website match in either `seasons` or `season_past_snapshots`—historical archive campaigns do not require a current `seasons` row. The audit also found no duplicate `(season_slug, year, external_campaign_id, store_scope)` keys, no invalid website scope, and no proposed Lunar campaign history.
+- fresh combined setup and repeated setup with preservation assertions;
+- nullable metrics, actor-bound OTP, replay blocking, attempt cap, approval fingerprint, and privileges;
+- campaign atomic replacement, collision/validation rollback, and nullable audience handling;
+- standalone legacy migration/seed path;
+- exact Lunar cleanup, repeat-run idempotence, and preservation of a real manual task (`new_lunar_rows: 1`, `old_lunar_rows: 0`, `preserved_real_rows: 1`, `lunar_sku: ''`);
+- fresh/upgraded campaign-row audit: 25 fresh rows and 26 upgraded-legacy rows, all exact-scope/archive matched, with no duplicate keys or proposed Lunar campaign history.
 
 These are disposable local PostgreSQL results, not a hosted Supabase migration certification.
 
-## Diff and delivery audit
+## Earlier evidence — not a final rerun
 
-- `git diff --check`: passed.
-- Conflict-marker scan across source, scripts, SQL, tests, and documentation: no matches.
-- Credential-pattern scan for private keys and common Slack/Anthropic/Shopify/Supabase secret formats: no matches.
-- Only `.env.example` was present; no real `.env` or `.env.local` was found.
-- Source comparison against the clean validated candidate showed the intended documentation/test/lint changes, formatting-only config differences, and the reviewed existing-environment compatibility revision. A separate original-commit comparison confirmed **no added environment variable names**.
-- `next-env.d.ts` and `tsconfig.tsbuildinfo` are generated and excluded from the upload archive, along with `.next/`, `node_modules/`, logs, and existing ZIP files.
+The credential-stripped local-demo HTTP suite previously passed **41/41** on Next 15.5.31 using the explicit local demo identity and in-memory store. It was not rerun after the latest correction batch. Production intentionally disables that demo bypass, so the final signed production suites above are the current release evidence.
+
+## Delivery audit
+
+- `git diff --check` passed; conflict-marker and credential-pattern scans returned no matches. No local `.env`, `.env.local`, or `.env.production` file was present.
+- `next-env.d.ts`, `tsconfig.tsbuildinfo`, `.next/`, `node_modules/`, logs, local environment files, and existing ZIP archives are excluded from the upload archive.
+- The delivered archive is integrity-tested and accompanied by an external SHA-256 file. Existing older ZIPs are stale and are not the final deliverable.
 
 ## Explicit limitations / required go-live verification
 
 The following have **not** been verified and must not be inferred from the local passes:
 
-- hosted Supabase migration, RLS behavior, persistence, or hosted production authorization;
-- real Slack OTP delivery/deletion, elevation OTP, workspace directory, or channel notification delivery;
+- hosted Supabase migration, RLS behavior, persistence, Lunar cleanup, or hosted production authorization;
+- real Slack OTP delivery, used-PIN `chat.update`, elevation OTP, workspace directory, or channel notification delivery;
 - live Anthropic/Claude API responses or provider-side prompt behavior;
 - live Shopify product/order synchronization, scope sufficiency, totals, or API-version compatibility;
 - live Omnisend campaign/analytics synchronization, classification, replacement, rate limits, or API-version compatibility;

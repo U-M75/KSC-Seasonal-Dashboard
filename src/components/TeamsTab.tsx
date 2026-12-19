@@ -16,6 +16,11 @@ import {
 import { Season, SeasonTeamChecklist, StoreScope } from '@/lib/types';
 import { formatCurrency, formatLasVegasPT } from '@/lib/timezone';
 import { AuthenticatedSeasonalUser, canPerform } from '@/lib/permissions';
+import {
+  isProposedLunarSeason,
+  LUNAR_DRAFT_TASK_TITLE,
+  normalizeLunarDraftChecklist,
+} from '@/lib/season-rules';
 
 interface TeamsTabProps {
   season: Season;
@@ -55,6 +60,7 @@ export default function TeamsTab({ season, checklists, user, onRefreshData }: Te
   const [stockLevel, setStockLevel] = useState('');
   const [comments, setComments] = useState('');
   const [productSearch, setProductSearch] = useState('');
+  const [productReloadKey, setProductReloadKey] = useState(0);
   const [variantSearch, setVariantSearch] = useState('');
   const [products, setProducts] = useState<ShopifyProductOption[]>([]);
   const [productOptions, setProductOptions] = useState<Array<{ id: string; title: string; status: string }>>([]);
@@ -67,8 +73,10 @@ export default function TeamsTab({ season, checklists, user, onRefreshData }: Te
 
   const storeScope = season.store_scope;
   const seasonItems = useMemo(
-    () => checklists.filter((item) => item.season_id === season.id),
-    [checklists, season.id]
+    () => checklists
+      .filter((item) => item.season_id === season.id)
+      .map((item) => normalizeLunarDraftChecklist(item, season)),
+    [checklists, season]
   );
   const inventoryItems = seasonItems.filter((item) => item.team === 'inventory');
   const webItems = seasonItems.filter((item) => item.team === 'web');
@@ -106,10 +114,17 @@ export default function TeamsTab({ season, checklists, user, onRefreshData }: Te
         if (!res.ok) throw new Error(json.error || 'Could not load Shopify products.');
         setProductOptions(Array.isArray(json.productOptions) ? json.productOptions : []);
         setProductNotice(
-          json.paginationWarning || json.message ||
-            (json.mode === 'live' || json.mode === 'live-partial'
-              ? `Loaded ${json.totalProducts || 0} products from ${storeScope}. Select one to load its variants.`
-              : '')
+          [
+            json.versionWarning,
+            json.paginationWarning,
+            json.message,
+            json.mode === 'live' || json.mode === 'live-partial'
+              ? `Loaded ${json.totalProducts || 0} product(s) from ${storeScope}. Select one to load its variants.`
+              : '',
+            (json.mode === 'live' || json.mode === 'live-partial') && !json.totalProducts
+              ? 'No products matched. Try another title or use Find SKU in Shopify below.'
+              : '',
+          ].filter(Boolean).join(' ')
         );
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -123,7 +138,7 @@ export default function TeamsTab({ season, checklists, user, onRefreshData }: Te
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [showTaskModal, storeScope, season.id, productSearch]);
+  }, [showTaskModal, storeScope, season.id, productSearch, productReloadKey]);
 
   useEffect(() => {
     if (!showTaskModal || !selectedProductId) {
@@ -143,7 +158,7 @@ export default function TeamsTab({ season, checklists, user, onRefreshData }: Te
         const variants = Array.isArray(json.variants) ? json.variants : Array.isArray(json.products) ? json.products : [];
         setProducts(variants);
         setProductNotice(
-          [json.inventoryWarning, json.paginationWarning,
+          [json.versionWarning, json.inventoryWarning, json.paginationWarning,
             `Loaded ${variants.length} variant(s) from ${storeScope}.`]
             .filter(Boolean)
             .join(' ')
@@ -179,7 +194,9 @@ export default function TeamsTab({ season, checklists, user, onRefreshData }: Te
     setStockLevel('');
     setComments('');
     setProductSearch('');
+    setProductReloadKey(0);
     setVariantSearch('');
+    setProductNotice('');
     setFormError('');
     setStatusBanner(null);
     setShowTaskModal(true);
@@ -200,6 +217,19 @@ export default function TeamsTab({ season, checklists, user, onRefreshData }: Te
     const product = productOptions.find((item) => item.id === productId);
     if (product && !taskTitle.trim()) setTaskTitle(product.title);
     setFormError('');
+  }
+
+  function lookupManualSku() {
+    const sku = manualSku.trim();
+    if (!sku) {
+      setProductNotice('Enter a SKU first, then choose Find SKU in Shopify.');
+      return;
+    }
+    setSelectedProductId('');
+    setSelectedVariantId('');
+    setProducts([]);
+    setProductSearch(/^sku:/i.test(sku) ? sku : `sku:${sku}`);
+    setProductReloadKey((value) => value + 1);
   }
 
   function handleVariantSelect(variantId: string) {
@@ -357,12 +387,22 @@ export default function TeamsTab({ season, checklists, user, onRefreshData }: Te
 
   function targetBadge(status?: string | null) {
     if (status === 'active') {
-      return <span className="rounded-full bg-[#ebfbf3] px-2 py-0.5 text-[10px] font-black uppercase text-[#227547]">Live / Active</span>;
+      return <span className="rounded-full bg-[#ebfbf3] px-2 py-0.5 text-[10px] font-black uppercase text-[#227547]">Plan: Keep Active</span>;
     }
     if (status === 'draft') {
       return <span className="rounded-full bg-[#fff0f2] px-2 py-0.5 text-[10px] font-black uppercase text-[#b05260]">Legacy Draft — Review</span>;
     }
     return <span className="rounded-full bg-[#eaf7fa] px-2 py-0.5 text-[10px] font-black uppercase text-[#0284c7]">No Status Change</span>;
+  }
+
+  function sourceBadge(item: SeasonTeamChecklist) {
+    if (isProposedLunarSeason(season) && item.item_label === LUNAR_DRAFT_TASK_TITLE) {
+      return <span className="rounded-full bg-[#fff1d4] px-2 py-0.5 text-[10px] font-extrabold text-[#805c20]">Draft placeholder · not live</span>;
+    }
+    if (item.product_id && item.variant_id) {
+      return <span className="rounded-full bg-[#eaf7fa] px-2 py-0.5 text-[10px] font-extrabold text-[#27677a]">Shopify lookup · task saved manually</span>;
+    }
+    return <span className="rounded-full bg-[#f3f4f6] px-2 py-0.5 text-[10px] font-extrabold text-[#6B625D]">Saved entry · not live synced</span>;
   }
 
   function priceLabel(item: SeasonTeamChecklist) {
@@ -383,6 +423,7 @@ export default function TeamsTab({ season, checklists, user, onRefreshData }: Te
       <div className="mt-1.5 space-y-1 text-[11px]" style={{ color: 'var(--brown-soft)' }}>
         <div className="flex flex-wrap items-center gap-1.5">
           {targetBadge(item.target_status)}
+          {sourceBadge(item)}
           {item.task_type && <span className="font-bold capitalize">{item.task_type.replace(/_/g, ' ')}</span>}
         </div>
         {(item.current_price !== null && item.current_price !== undefined) ||
@@ -398,7 +439,7 @@ export default function TeamsTab({ season, checklists, user, onRefreshData }: Te
     <div className="space-y-5">
       <div className="ksc-panel flex flex-wrap items-center justify-between gap-3 px-5 py-4">
         <p className="m-0 max-w-3xl text-xs font-medium" style={{ color: '#6B625D' }}>
-          <strong style={{ color: '#4A3525' }}>Year-round Inventory Rule:</strong> seasonal products stay LIVE / ACTIVE and are managed by stock count—never drafted. Add price/comments and assign the task; nothing auto-edits Shopify.
+          <strong style={{ color: '#4A3525' }}>Year-round Inventory Plan:</strong> keep products Active and manage them by stock count—never draft them. Tasks save instructions only; nothing auto-edits Shopify status, price or inventory.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <span className="rounded-xl border px-3.5 py-1.5 text-xs font-bold" style={{ background: '#FDEEF4', borderColor: '#F3E8EC', color: '#4A3525' }}>
@@ -501,7 +542,7 @@ export default function TeamsTab({ season, checklists, user, onRefreshData }: Te
 
             <div className="mt-4 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
               <div><label htmlFor="task-team" className="block font-extrabold" style={{ color: 'var(--brown)' }}>Assign To</label><select id="task-team" value={taskTeam} onChange={(event) => handleTeamChange(event.target.value as typeof taskTeam)} className="ua-text-input mt-1"><option value="inventory">Inventory Team</option><option value="web">Web Team</option><option value="operations">Operations</option></select></div>
-              <div><label htmlFor="task-status" className="block font-extrabold" style={{ color: 'var(--brown)' }}>Product Status Plan</label><select id="task-status" value={targetStatus} onChange={(event) => setTargetStatus(event.target.value as TargetStatus)} className="ua-text-input mt-1"><option value="active">LIVE / ACTIVE (year-round)</option><option value="no_change">No status change</option></select></div>
+              <div><label htmlFor="task-status" className="block font-extrabold" style={{ color: 'var(--brown)' }}>Product Status Plan</label><select id="task-status" value={targetStatus} onChange={(event) => setTargetStatus(event.target.value as TargetStatus)} className="ua-text-input mt-1"><option value="active">Keep Active year-round (plan only)</option><option value="no_change">No status change</option></select></div>
             </div>
 
             <div className="mt-3 text-xs"><label htmlFor="task-name" className="block font-extrabold" style={{ color: 'var(--brown)' }}>Task Title *</label><input id="task-name" value={taskTitle} onChange={(event) => setTaskTitle(event.target.value)} placeholder="e.g. Lunar Year Cloud Slime — Live + price review" className="ua-text-input mt-1" /></div>
@@ -512,18 +553,20 @@ export default function TeamsTab({ season, checklists, user, onRefreshData }: Te
                 {(productsLoading || variantsLoading) && <span className="text-[11px] font-bold text-[#0284c7]">{productsLoading ? 'Loading products…' : 'Loading variants…'}</span>}
               </div>
               <div className="relative mt-2">
-                <Search className="absolute left-3 top-2.5 h-3.5 w-3.5" style={{ color: 'var(--brown-soft)' }} />
+                <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2" style={{ color: 'var(--brown-soft)' }} />
                 <input
                   aria-label="Search Shopify products"
                   value={productSearch}
                   onChange={(event) => {
                     setProductSearch(event.target.value);
+                    setManualSku('');
                     setSelectedProductId('');
                     setSelectedVariantId('');
                     setProducts([]);
                   }}
                   placeholder="Product title, or Shopify syntax such as sku:ABC123…"
-                  className="ua-text-input pl-9"
+                  className="ua-text-input"
+                  style={{ paddingLeft: '2.5rem' }}
                 />
               </div>
               <select id="product-picker" value={selectedProductId} onChange={(event) => handleProductSelect(event.target.value)} disabled={productsLoading || productOptions.length === 0} className="ua-text-input mt-2">
@@ -538,7 +581,11 @@ export default function TeamsTab({ season, checklists, user, onRefreshData }: Te
                 <option value="">{variantsLoading ? 'Loading Shopify variants…' : !selectedProductId ? 'Select a product first…' : filteredProducts.length ? 'Select a variant…' : 'No variants loaded — use manual SKU below'}</option>
                 {filteredProducts.map((product) => <option key={product.id} value={product.id}>{product.variantTitle} — {product.sku || 'NO SKU'}{product.price !== null ? ` — $${product.price}` : ''}{product.inventoryQuantity !== null ? ` — stock ${product.inventoryQuantity}` : ''}</option>)}
               </select>
-              <input aria-label="Manual SKU" value={manualSku} onChange={(event) => {
+              <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                <input
+                  aria-label="Manual SKU"
+                  value={manualSku}
+                  onChange={(event) => {
                     setManualSku(event.target.value);
                     setSelectedVariantId('');
                     // Manual entry must not inherit a previously selected product identity.
@@ -546,7 +593,26 @@ export default function TeamsTab({ season, checklists, user, onRefreshData }: Te
                     setProducts([]);
                     setCurrentPrice('');
                     setStockLevel('');
-                  }} placeholder="Or enter SKU manually (required for Inventory/Web)" className="ua-text-input mt-2 font-mono" />
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      lookupManualSku();
+                    }
+                  }}
+                  placeholder="Enter SKU manually or find it in Shopify"
+                  className="ua-text-input min-w-0 flex-1 font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={lookupManualSku}
+                  disabled={productsLoading || !manualSku.trim()}
+                  className="shrink-0 rounded-lg border bg-white px-3 py-2 text-[11px] font-extrabold disabled:opacity-50"
+                  style={{ borderColor: 'var(--line)', color: 'var(--brown)' }}
+                >
+                  Find SKU in Shopify
+                </button>
+              </div>
               {productNotice && <p className="mt-2 text-[11px] font-semibold" style={{ color: 'var(--brown-soft)' }}>{productNotice}</p>}
             </div>
 

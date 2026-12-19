@@ -10,6 +10,8 @@ const timezone = load('timezone');
 const campaigns = load('campaign-utils');
 const rules = load('season-rules');
 const slack = load('slackAuth');
+const integrations = load('integrations');
+const shopifyAdmin = load('shopifyAdmin');
 const envStatus = load('env-status');
 const seedData = load('seed-data');
 
@@ -323,4 +325,149 @@ test('Teams reminder evidence uses only exact saved open season/scope/team rows'
     ['match']
   );
   assert.deepEqual(slack.getOpenTeamChecklistItems(rows, 'missing', 'KSC', 'inventory'), []);
+});
+
+test('Forward View excludes expired/completed seasons and keeps genuine future drafts', () => {
+  const now = Date.parse('2026-12-18T12:00:00Z');
+  assert.equal(rules.isSeasonOpenForForwardView({
+    end_at_pt: '2026-12-01T07:59:59Z', status: 'completed',
+  }, now), false);
+  assert.equal(rules.isSeasonOpenForForwardView({
+    end_at_pt: '2026-12-26T07:59:59Z', status: 'in_progress',
+  }, now), true);
+  assert.equal(rules.isSeasonOpenForForwardView({
+    end_at_pt: '2027-11-30T07:59:59Z', status: 'draft',
+  }, now), true);
+  assert.equal(rules.isSeasonOpenForForwardView({
+    end_at_pt: '2027-11-30T07:59:59Z', status: 'completed',
+  }, now), false);
+  assert.equal(rules.isSeasonOpenForForwardView({
+    end_at_pt: 'not-a-date', status: 'draft',
+  }, now), false);
+});
+
+test('only the untouched legacy Lunar placeholder is normalized; real tasks are preserved', () => {
+  const draft = { id: 'lunar', slug: 'lunar-year', status: 'draft' };
+  const legacy = {
+    season_id: 'lunar',
+    item_label: 'Confirm Lunar Year dates, scope and year-round Active SKU list',
+    sku_or_target: 'MANUAL-SKU-REQUIRED',
+    comments: 'Proposed planner only. Select real Shopify variants and confirm stock; do not draft seasonal products.',
+    completed: false,
+  };
+  const normalized = rules.normalizeLunarDraftChecklist(legacy, draft);
+  assert.equal(normalized.item_label, rules.LUNAR_DRAFT_TASK_TITLE);
+  assert.equal(normalized.sku_or_target, '');
+  assert.equal(normalized.comments, rules.LUNAR_DRAFT_TASK_COMMENTS);
+  assert.equal(normalized.completed, false);
+  assert.equal(legacy.sku_or_target, 'MANUAL-SKU-REQUIRED', 'input must not be mutated');
+
+  const realTask = { ...legacy, item_label: 'My actual manual task' };
+  assert.equal(rules.normalizeLunarDraftChecklist(realTask, draft), realTask);
+  assert.equal(rules.normalizeLunarDraftChecklist(legacy, { ...draft, status: 'approved' }), legacy);
+  assert.equal(rules.normalizeLunarDraftChecklist(legacy, { ...draft, id: 'other' }), legacy);
+});
+
+test('Slack OTP update preserves the DM and replaces only the consumed PIN', async () => {
+  const originalFetch = global.fetch;
+  const originalToken = process.env.SLACK_BOT_TOKEN;
+  const calls = [];
+  try {
+    process.env.SLACK_BOT_TOKEN = 'dummy-local-slack-token';
+    global.fetch = async (url, init) => {
+      calls.push({ url: String(url), init });
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const initial = slack.buildSlackOtpMessage({ code: '123456', purpose: 'signin' });
+    assert.match(initial, /123 456/);
+    const result = await slack.markSlackOtpMessageUsed({
+      slackChannel: 'D-LOCAL',
+      slackMessageTs: '123.456',
+      purpose: 'signin',
+      email: 'person@example.com',
+    });
+    assert.equal(result.ok, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, 'https://slack.com/api/chat.update');
+    const body = JSON.parse(calls[0].init.body);
+    assert.equal(body.channel, 'D-LOCAL');
+    assert.equal(body.ts, '123.456');
+    assert.match(body.text, /Your Seasonal Operations Hub sign-in code:/);
+    assert.match(body.text, /This PIN has been used\./);
+    assert.doesNotMatch(body.text, /123 456/);
+    assert.doesNotMatch(body.text, /\b\d{6}\b/);
+
+    const elevation = slack.buildUsedSlackOtpMessage({
+      purpose: 'elevation', email: 'target@example.com',
+    });
+    assert.match(elevation, /target@example\.com/);
+    assert.match(elevation, /This PIN has been used\./);
+    assert.throws(() => slack.buildSlackOtpMessage({ code: '12' }), /6-digit/);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.SLACK_BOT_TOKEN;
+    else process.env.SLACK_BOT_TOKEN = originalToken;
+  }
+});
+
+test('read-only Shopify queries retry one retired-version fall-forward; mutations do not', async () => {
+  const originalFetch = global.fetch;
+  const originalVersion = process.env.SHOPIFY_API_VERSION;
+  const calls = [];
+  const config = {
+    storeScope: 'KSC',
+    domain: 'example.myshopify.com',
+    directToken: 'dummy-local-token',
+    apiVersion: '2025-10',
+  };
+  const payload = JSON.stringify({ data: { products: { nodes: [] } } });
+  try {
+    global.fetch = async (url) => {
+      calls.push(String(url));
+      const servedVersion = calls.length === 1 ? '2026-01' : '2026-01';
+      return new Response(payload, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Shopify-API-Version': servedVersion,
+        },
+      });
+    };
+    const result = await shopifyAdmin.runShopifyGraphql(
+      config,
+      'query ReadProducts { products(first: 1) { nodes { id } } }',
+      {},
+      { allowVersionFallback: true }
+    );
+    assert.equal(result.ok, true);
+    assert.equal(calls.length, 2);
+    assert.match(calls[0], /\/admin\/api\/2025-10\/graphql\.json$/);
+    assert.match(calls[1], /\/admin\/api\/2026-01\/graphql\.json$/);
+    assert.equal(result.apiVersion, '2026-01');
+    assert.equal(result.requestedApiVersion, '2025-10');
+    assert.match(result.versionWarning, /2026-10/);
+
+    calls.length = 0;
+    const noRetry = await shopifyAdmin.runShopifyGraphql(
+      config,
+      'mutation ShouldNotRetry { __typename }',
+      {},
+      { allowVersionFallback: true }
+    );
+    assert.equal(noRetry.ok, false);
+    assert.equal(calls.length, 1);
+    assert.match(noRetry.error, /responded with API version 2026-01/);
+
+    process.env.SHOPIFY_API_VERSION = '   ';
+    assert.equal(integrations.resolveShopifyConfig('KSC').apiVersion, '2026-10');
+    process.env.SHOPIFY_API_VERSION = '2025-10';
+    assert.equal(integrations.resolveShopifyConfig('KSC').apiVersion, '2025-10');
+  } finally {
+    global.fetch = originalFetch;
+    if (originalVersion === undefined) delete process.env.SHOPIFY_API_VERSION;
+    else process.env.SHOPIFY_API_VERSION = originalVersion;
+  }
 });

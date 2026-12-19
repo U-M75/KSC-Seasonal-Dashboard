@@ -14,7 +14,7 @@ import {
   isSeasonalStoreScope,
   SeasonalStoreScope,
 } from '@/lib/permissions';
-import { deleteSlackOtpMessage } from '@/lib/slackAuth';
+import { markSlackOtpMessageUsed } from '@/lib/slackAuth';
 
 export const dynamic = 'force-dynamic';
 
@@ -91,12 +91,12 @@ async function elevationError(
     );
   }
 
-  const cleanup = await deleteSlackOtpMessage(check.payload);
-  if (!cleanup.ok) {
+  const marker = await markSlackOtpMessageUsed(check.payload);
+  if (!marker.ok) {
     return NextResponse.json(
       {
         ok: false,
-        error: cleanup.error || 'Used OTP message could not be removed; no change was applied.',
+        error: marker.error || 'Used OTP PIN could not be marked; no change was applied.',
       },
       { status: 500 }
     );
